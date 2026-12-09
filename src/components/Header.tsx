@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { BookOpen, KeyRound, Sparkles, Users } from 'lucide-react';
 
 interface HeaderProps {
@@ -6,7 +7,7 @@ interface HeaderProps {
   onOpenPromptsModal: () => void;
 }
 
-export function Header({
+export const Header = memo(function Header({
   hasApiKey,
   onOpenApiKeyModal,
   onOpenPromptsModal,
@@ -69,4 +70,4 @@ export function Header({
       </div>
     </header>
   );
-}
+});

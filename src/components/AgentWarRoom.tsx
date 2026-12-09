@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   AlertOctagon,
   ArrowRight,
@@ -20,7 +21,11 @@ interface AgentWarRoomProps {
   result: TrioRunResult | null;
 }
 
-export function AgentWarRoom({ stage, logs, result }: AgentWarRoomProps) {
+export const AgentWarRoom = memo(function AgentWarRoom({
+  stage,
+  logs,
+  result,
+}: AgentWarRoomProps) {
   const isMastermindActive = stage === 'mastermind_planning';
   const isWorkhorseActive = stage === 'workhorse_draft_v1' || stage === 'workhorse_rework_v2';
   const isAdvocateActive = stage === 'advocate_auditing' || stage === 'advocate_rejected';
@@ -63,7 +68,7 @@ export function AgentWarRoom({ stage, logs, result }: AgentWarRoomProps) {
             <AlertOctagon className="h-4 w-4 text-rose-600" aria-hidden="true" />
           ) : (
             <RefreshCcw
-              className={`h-3.5 w-3.5 ${stage !== 'idle' ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${stage !== 'idle' ? 'motion-safe:animate-spin' : ''}`}
               aria-hidden="true"
             />
           )}
@@ -191,19 +196,19 @@ export function AgentWarRoom({ stage, logs, result }: AgentWarRoomProps) {
         <span className="rounded-md bg-indigo-100 px-2 py-1 text-indigo-800">
           1. Mastermind Plan
         </span>
-        <ArrowRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+        <ArrowRight className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
         <span className="rounded-md bg-emerald-100 px-2 py-1 text-emerald-800">
           2. Workhorse Draft v1
         </span>
-        <ArrowRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+        <ArrowRight className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
         <span className="rounded-md bg-rose-100 px-2 py-1 font-semibold text-rose-800">
           3. Devil’s Advocate Rejects & Sends Back
         </span>
-        <ArrowRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+        <ArrowRight className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
         <span className="rounded-md bg-emerald-100 px-2 py-1 text-emerald-800">
           4. Workhorse Rework v2
         </span>
-        <ArrowRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+        <ArrowRight className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
         <span className="rounded-md bg-emerald-600 px-2 py-1 font-semibold text-white">
           5. Verified & Approved
         </span>
@@ -213,7 +218,7 @@ export function AgentWarRoom({ stage, logs, result }: AgentWarRoomProps) {
       {result && (
         <div className="mt-5 grid gap-5 lg:grid-cols-2">
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
               Mastermind Task Decomposition ({result.mastermindSteps.length} Assigned Steps)
             </h3>
             <ol className="mt-2.5 space-y-2">
@@ -243,7 +248,7 @@ export function AgentWarRoom({ stage, logs, result }: AgentWarRoomProps) {
           </div>
 
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
               Agent Execution & Rework Transcript
             </h3>
             <ol className="mt-2.5 space-y-2">
@@ -286,4 +291,4 @@ export function AgentWarRoom({ stage, logs, result }: AgentWarRoomProps) {
       )}
     </section>
   );
-}
+});

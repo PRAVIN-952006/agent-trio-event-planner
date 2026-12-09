@@ -136,16 +136,16 @@ describe('App UI Integration & WCAG 2.1 AA Accessibility', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Prompts modal
+    // Prompts modal (lazy-loaded chunk)
     await user.click(screen.getByRole('button', { name: /Agent Prompts/i }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText(/Structured Multi-Agent System Prompts/i)).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // API Key modal
+    // API Key modal (lazy-loaded chunk)
     await user.click(screen.getByRole('button', { name: /Connect Gemini Key/i }));
-    const keyInput = screen.getByLabelText(/Google Gemini API Key \(gemini-2\.5-flash\)/i);
+    const keyInput = await screen.findByLabelText(/Google Gemini API Key \(gemini-2\.5-flash\)/i);
     await user.type(keyInput, 'bad');
     await user.click(screen.getByRole('button', { name: /Save Key/i }));
     expect(keyInput).toHaveAttribute('aria-invalid', 'true');
@@ -153,5 +153,40 @@ describe('App UI Integration & WCAG 2.1 AA Accessibility', () => {
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('exposes WCAG slider ARIA attributes and triggers live clash warning when schedule times overlap', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(
+      () => {
+        expect(screen.getByRole('tab', { name: /Budget Split/i })).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
+
+    // Check budget slider ARIA attributes
+    await user.click(screen.getByRole('tab', { name: /Budget Split/i }));
+    const sliders = screen.getAllByRole('slider');
+    expect(sliders[0]).toHaveAttribute('aria-valuemin', '0');
+    expect(sliders[0]).toHaveAttribute('aria-valuemax');
+    expect(sliders[0]).toHaveAttribute('aria-valuenow');
+    expect(sliders[0].getAttribute('aria-valuetext')).toMatch(/% of budget/);
+
+    // Switch back to Schedule and introduce a live time overlap
+    await user.click(screen.getByRole('tab', { name: /Schedule/i }));
+    const startInputs = screen.getAllByLabelText(/Start time for/i);
+    fireEvent.change(startInputs[1], { target: { value: '08:20' } });
+
+    expect(
+      await screen.findByText(/Devil’s Advocate Live Warning/i)
+    ).toBeInTheDocument();
+
+    // Restore Verified v2 clears the live clash warning
+    await user.click(screen.getByRole('button', { name: /Restore Verified v2/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(/Devil’s Advocate Live Warning/i)).not.toBeInTheDocument();
+    });
   });
 });

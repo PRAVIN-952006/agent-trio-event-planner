@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Info } from 'lucide-react';
 import type { AgentLogEntry, EventInput, PipelineStage, TrioRunResult } from './types/event';
 import { runAgentTrio } from './agents/orchestrator';
@@ -8,8 +8,14 @@ import { Header } from './components/Header';
 import { EventForm } from './components/EventForm';
 import { AgentWarRoom } from './components/AgentWarRoom';
 import { PlanWorkspace } from './components/PlanWorkspace';
-import { ApiKeyModal } from './components/ApiKeyModal';
-import { PromptsModal } from './components/PromptsModal';
+
+// Code-split secondary modals so initial bundle stays lean
+const ApiKeyModal = lazy(() =>
+  import('./components/ApiKeyModal').then((m) => ({ default: m.ApiKeyModal }))
+);
+const PromptsModal = lazy(() =>
+  import('./components/PromptsModal').then((m) => ({ default: m.PromptsModal }))
+);
 
 const GEMINI_MODEL =
   (import.meta.env.VITE_GEMINI_MODEL as string | undefined)?.trim() || 'gemini-2.5-flash';
@@ -26,6 +32,11 @@ export function App() {
   const [isRunning, setIsRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const didInitialAutoRun = useRef(false);
+
+  const handleOpenApiKeyModal = useCallback(() => setIsApiKeyModalOpen(true), []);
+  const handleCloseApiKeyModal = useCallback(() => setIsApiKeyModalOpen(false), []);
+  const handleOpenPromptsModal = useCallback(() => setIsPromptsModalOpen(true), []);
+  const handleClosePromptsModal = useCallback(() => setIsPromptsModalOpen(false), []);
 
   const handleRunTrio = useCallback(
     async (input: EventInput, stepDelayMs = 320) => {
@@ -58,6 +69,13 @@ export function App() {
     [apiKey]
   );
 
+  const handleFormSubmit = useCallback(
+    (input: EventInput) => {
+      void handleRunTrio(input);
+    },
+    [handleRunTrio]
+  );
+
   // Auto-run the flagship College Tech Fest scenario once on initial load so judges immediately see the full trio in action
   useEffect(() => {
     if (!didInitialAutoRun.current) {
@@ -75,8 +93,8 @@ export function App() {
       <div className="min-h-screen bg-slate-50 text-slate-900">
         <Header
           hasApiKey={apiKey.length > 0}
-          onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
-          onOpenPromptsModal={() => setIsPromptsModalOpen(true)}
+          onOpenApiKeyModal={handleOpenApiKeyModal}
+          onOpenPromptsModal={handleOpenPromptsModal}
         />
 
         <main
@@ -130,7 +148,7 @@ export function App() {
             </div>
           )}
 
-          <EventForm isRunning={isRunning} onSubmit={(input) => void handleRunTrio(input)} />
+          <EventForm isRunning={isRunning} onSubmit={handleFormSubmit} />
 
           <AgentWarRoom stage={stage} logs={logs} result={result} />
 
@@ -144,17 +162,19 @@ export function App() {
           </p>
         </footer>
 
-        <ApiKeyModal
-          isOpen={isApiKeyModalOpen}
-          currentKey={apiKey}
-          onSave={setApiKey}
-          onClose={() => setIsApiKeyModalOpen(false)}
-        />
-
-        <PromptsModal
-          isOpen={isPromptsModalOpen}
-          onClose={() => setIsPromptsModalOpen(false)}
-        />
+        <Suspense fallback={null}>
+          {isApiKeyModalOpen && (
+            <ApiKeyModal
+              isOpen={isApiKeyModalOpen}
+              currentKey={apiKey}
+              onSave={setApiKey}
+              onClose={handleCloseApiKeyModal}
+            />
+          )}
+          {isPromptsModalOpen && (
+            <PromptsModal isOpen={isPromptsModalOpen} onClose={handleClosePromptsModal} />
+          )}
+        </Suspense>
       </div>
     </ErrorBoundary>
   );

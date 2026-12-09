@@ -124,4 +124,31 @@ describe('3-Agent Trio Orchestrator (Mastermind -> Workhorse -> Devil’s Advoca
     expect(titles).toMatch(/Keynote|Breakout|Leadership/i);
     expect(titles).not.toMatch(/Cake Cutting|Balloon/i);
   });
+
+  it('reuses bounded LRU plan cache on identical briefs and replays all 6 pipeline stages', async () => {
+    const input = EVENT_PRESETS[1].input;
+    const first = await runAgentTrio(input, { stepDelayMs: 0, bypassCache: true });
+
+    const replayedStages: PipelineStage[] = [];
+    const second = await runAgentTrio(
+      input,
+      { stepDelayMs: 500 },
+      {
+        onStageChange: (stage) => {
+          replayedStages.push(stage);
+        },
+      }
+    );
+
+    expect(replayedStages).toEqual([
+      'mastermind_planning',
+      'workhorse_draft_v1',
+      'advocate_auditing',
+      'advocate_rejected',
+      'workhorse_rework_v2',
+      'advocate_approved',
+    ]);
+    expect(second.auditV2.readinessScore).toBe(first.auditV2.readinessScore);
+    expect(second.verifiedV2.schedule).toEqual(first.verifiedV2.schedule);
+  });
 });

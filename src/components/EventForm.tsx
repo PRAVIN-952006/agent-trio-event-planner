@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { memo, useState, type FormEvent } from 'react';
 import { Calendar, IndianRupee, Play, Sparkles, Users, Zap } from 'lucide-react';
 import type { EventInput, EventPreset, VenueType } from '../types/event';
 import { EVENT_PRESETS } from '../data/presets';
@@ -9,7 +9,7 @@ interface EventFormProps {
   onSubmit: (input: EventInput) => void;
 }
 
-export function EventForm({ isRunning, onSubmit }: EventFormProps) {
+export const EventForm = memo(function EventForm({ isRunning, onSubmit }: EventFormProps) {
   const defaultPreset = EVENT_PRESETS[0].input;
   const [eventType, setEventType] = useState(defaultPreset.eventType);
   const [eventTitle, setEventTitle] = useState(defaultPreset.eventTitle);
@@ -73,7 +73,7 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
 
       {/* 1-Click Judge Presets */}
       <div className="mb-6">
-        <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600">
           <Zap className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
           1-Click Instant Scenarios
         </p>
@@ -84,6 +84,7 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
               <button
                 key={preset.id}
                 type="button"
+                aria-pressed={isSelected}
                 disabled={isRunning}
                 onClick={() => handlePresetClick(preset)}
                 className={`group rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
@@ -95,7 +96,7 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-slate-900">{preset.label}</span>
                   <Sparkles
-                    className={`h-4 w-4 ${isSelected ? 'text-indigo-600' : 'text-slate-400 group-hover:text-indigo-500'}`}
+                    className={`h-4 w-4 ${isSelected ? 'text-indigo-600' : 'text-slate-500 group-hover:text-indigo-500'}`}
                     aria-hidden="true"
                   />
                 </div>
@@ -126,7 +127,7 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
               aria-invalid={Boolean(errors.eventType)}
               aria-describedby={errors.eventType ? 'eventType-error' : undefined}
               placeholder="e.g., College Fest, AI Workshop, Birthday Party"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
             />
             {errors.eventType && (
               <p id="eventType-error" role="alert" className="mt-1 text-xs font-medium text-rose-700">
@@ -152,7 +153,7 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
               aria-invalid={Boolean(errors.eventTitle)}
               aria-describedby={errors.eventTitle ? 'eventTitle-error' : undefined}
               placeholder="e.g., InnovateX 2026 Tech Fest"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
             />
             {errors.eventTitle && (
               <p id="eventTitle-error" role="alert" className="mt-1 text-xs font-medium text-rose-700">
@@ -164,7 +165,7 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
           <div>
             <label htmlFor="eventDate" className="block text-xs font-semibold text-slate-700">
               <span className="inline-flex items-center gap-1">
-                <Calendar className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <Calendar className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
                 Event Date <span className="text-rose-600">*</span>
               </span>
             </label>
@@ -189,7 +190,7 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
           <div>
             <label htmlFor="budget" className="block text-xs font-semibold text-slate-700">
               <span className="inline-flex items-center gap-1">
-                <IndianRupee className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <IndianRupee className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
                 Total Budget (₹ INR) <span className="text-rose-600">*</span>
               </span>
             </label>
@@ -217,7 +218,7 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
           <div>
             <label htmlFor="guestCount" className="block text-xs font-semibold text-slate-700">
               <span className="inline-flex items-center gap-1">
-                <Users className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <Users className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
                 Number of Guests <span className="text-rose-600">*</span>
               </span>
             </label>
@@ -271,12 +272,12 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="e.g., Vegetarian lunch required, live projector demo, outdoor stalls..."
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             All inputs are validated & sanitized with Zod before entering the 3-agent pipeline.
           </p>
           <button
@@ -291,4 +292,4 @@ export function EventForm({ isRunning, onSubmit }: EventFormProps) {
       </form>
     </section>
   );
-}
+});

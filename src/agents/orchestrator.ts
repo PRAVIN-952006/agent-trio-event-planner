@@ -26,6 +26,44 @@ export interface OrchestratorOptions {
   model?: string;
   /** Set to 0 in unit tests for instant execution */
   stepDelayMs?: number;
+  /** Bypass the in-memory LRU cache and force fresh execution */
+  bypassCache?: boolean;
+}
+
+const MAX_CACHE_ENTRIES = 20;
+const planResultCache = new Map<string, TrioRunResult>();
+
+function buildCacheKey(input: EventInput, mode: 'gemini' | 'demo', model: string): string {
+  return JSON.stringify({
+    mode,
+    model,
+    eventType: input.eventType.trim().toLowerCase(),
+    eventTitle: input.eventTitle.trim().toLowerCase(),
+    eventDate: input.eventDate,
+    budget: input.budget,
+    guestCount: input.guestCount,
+    venueType: input.venueType,
+    notes: (input.notes ?? '').trim().toLowerCase(),
+  });
+}
+
+function setCachedResult(key: string, value: TrioRunResult): void {
+  if (planResultCache.has(key)) {
+    planResultCache.delete(key);
+  } else if (planResultCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = planResultCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      planResultCache.delete(oldestKey);
+    }
+  }
+  planResultCache.set(key, value);
+}
+
+/**
+ * Clears the in-memory plan memoization cache (useful for tests or manual resets).
+ */
+export function clearPlanCache(): void {
+  planResultCache.clear();
 }
 
 function wait(ms: number): Promise<void> {
@@ -67,7 +105,7 @@ function getContingencyAmount(plan: PlanDraft): number {
 }
 
 /**
- * Executes the complete 3-Agent Trio workflow:
+ * Executes the complete 3-Agent Trio workflow with bounded LRU memoization:
  * 1. Mastermind decomposes the event into 5 assigned steps
  * 2. Workhorse builds Draft v1 (schedule, budget, checklist)
  * 3. Devil's Advocate audits Draft v1, flags concrete flaws, and rejects it
@@ -83,6 +121,25 @@ export async function runAgentTrio(
   const trimmedKey = options.apiKey?.trim() || '';
   const model = options.model || 'gemini-2.5-flash';
   let useGemini = trimmedKey.length > 0;
+  const initialMode: 'gemini' | 'demo' = useGemini ? 'gemini' : 'demo';
+  const cacheKey = buildCacheKey(input, initialMode, model);
+
+  if (!options.bypassCache) {
+    const cached = planResultCache.get(cacheKey);
+    if (cached) {
+      // Refresh LRU recency and replay stage logs cleanly so UI state stays synchronized
+      planResultCache.delete(cacheKey);
+      planResultCache.set(cacheKey, cached);
+      for (const entry of cached.agentLogs) {
+        callbacks.onStageChange?.(entry.stage, entry);
+      }
+      return {
+        ...cached,
+        generatedAt: new Date().toISOString(),
+      };
+    }
+  }
+
   let fallbackNotice: string | undefined;
 
   // Lazy-load the @google/genai SDK chunk ONLY when live Gemini mode is active
@@ -281,7 +338,7 @@ export async function runAgentTrio(
     },
   ];
 
-  return {
+  const finalResult: TrioRunResult = {
     input,
     mode: useGemini ? 'gemini' : 'demo',
     modelUsed: useGemini ? model : 'Deterministic Agent Trio Engine',
@@ -295,4 +352,11 @@ export async function runAgentTrio(
     diffMetrics,
     generatedAt: new Date().toISOString(),
   };
+
+  // Only cache clean, non-fallback runs so transient Gemini failures aren't pinned
+  if (!fallbackNotice) {
+    setCachedResult(cacheKey, finalResult);
+  }
+
+  return finalResult;
 }

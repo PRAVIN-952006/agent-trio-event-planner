@@ -17,13 +17,37 @@ Single-shot AI planners routinely hallucinate overlapping timings, exceed hard b
 
 ---
 
+## System Architecture
+
+```mermaid
+flowchart LR
+    U["User Brief (Type, Date, Budget, Guests)"] --> V["Zod Validation & XSS Sanitization"]
+    V --> C{"LRU Plan Cache"}
+    C -->|Hit| UI["Verified Plan Workspace"]
+    C -->|Miss| M["1. Mastermind Agent (5 Steps)"]
+    M --> W1["2. Workhorse Agent (Draft v1)"]
+    W1 --> DA1["3. Devil's Advocate Audit (Hybrid LLM + Pure Math)"]
+    DA1 -->|Rejects Flaws & Tickets| W2["4. Workhorse Rework (Verified v2)"]
+    W2 --> DA2["5. Devil's Advocate Re-Verify (Readiness Score)"]
+    DA2 --> UI
+    UI --> GC["Google Calendar + RFC 5545 .ics"]
+    UI --> EX["Markdown / JSON / Print PDF"]
+    M -.->|"Lazy-loaded @google/genai (gemini-2.5-flash)"| G["Google Gemini API"]
+    W1 -.-> G
+    DA1 -.-> G
+    W2 -.-> G
+```
+
+---
+
 ## Approach & Logic
 
-Instead of trusting a single LLM pass, the application implements a **5-stage adversarial orchestration pipeline** (`src/agents/orchestrator.ts`) combining **Google Gemini API (`@google/genai`)** with a **pure-function deterministic audit engine** (`src/agents/auditor.ts`):
+Instead of trusting a single LLM pass, the application implements a **5-stage adversarial orchestration pipeline** (`src/agents/orchestrator.ts`) combining **Google Gemini API (`@google/genai`, `gemini-2.5-flash`)** with a **pure-function deterministic audit engine** (`src/agents/auditor.ts`):
 
 1. **Strict Input & Output Guardrails (`src/lib/validation.ts`)**: All user inputs and external LLM JSON responses are validated with Zod schemas and stripped of HTML tags and control characters.
-2. **Adaptive Domain Modeling (`src/agents/demoEngine.ts`)**: Supports 6 distinct event archetypes (`fest`, `workshop`, `wedding`, `corporate`, `birthday`, `community`) plus natural-language requirement parsing (`2-hour`, `half-day`, `vegetarian/vegan`, `live stream`) and extreme budget-to-guest ratios (e.g., ₹5,000 for 500 guests or ₹1,000 micro-events).
-3. **Deterministic + LLM Hybrid Auditing (`src/agents/auditor.ts`)**: Even if an LLM misses a subtle arithmetic error, the deterministic Devil's Advocate mathematically enforces:
+2. **Resilient Google Gemini Integration (`src/agents/geminiEngine.ts`)**: Uses `@google/genai` with agent-specific `systemInstruction`, strict JSON output (`responseMimeType: 'application/json'`), 25s request timeouts, and exponential-backoff retries on transient 429/5xx/network errors (with automatic fallback to the deterministic engine if offline or rate-limited).
+3. **Adaptive Domain Modeling (`src/agents/demoEngine.ts`)**: Supports 6 distinct event archetypes (`fest`, `workshop`, `wedding`, `corporate`, `birthday`, `community`) plus natural-language requirement parsing (`2-hour`, `half-day`, `vegetarian/vegan`, `live stream`) and extreme budget-to-guest ratios (e.g., ₹5,000 for 500 guests or ₹1,000 micro-events).
+4. **Deterministic + LLM Hybrid Auditing (`src/agents/auditor.ts`)**: Even if an LLM misses a subtle arithmetic error, the deterministic Devil's Advocate mathematically enforces:
    - Exact INR cap compliance (`sum(budget) <= cap`)
    - Mandatory `>= 8–10%` Contingency Reserve
    - Per-guest catering & ultra-tight feasibility checks (`< ₹80/guest` triggers in-kind sponsor/BYO hydration mitigation)
@@ -57,11 +81,11 @@ Instead of trusting a single LLM pass, the application implements a **5-stage ad
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 19, TypeScript (strict), Vite 6 (dynamic code-splitting for `@google/genai`), Tailwind CSS, Lucide Icons |
-| Google Services | Google Gemini API (`@google/genai`, lazy-loaded), Google Calendar deep links + RFC 5545 `.ics`, Google Cloud Run (`Dockerfile` + `nginx.conf` + `.dockerignore` + `cloudbuild.yaml`) |
-| Security & Validation | Strict Zod input + LLM output schemas, XSS/CRLF ICS/Markdown injection sanitization, secret-redacted error handling, memory-only BYOK, CSP / HSTS / COOP / `X-Frame-Options` / `X-Content-Type-Options` headers |
-| Accessibility (WCAG 2.1 AA) | Semantic HTML5 landmarks, skip-to-content link, `aria-live="polite"` War Room updates, WAI-ARIA arrow-key tabs, focus-trapped Escape-closable modals, `aria-invalid`/`aria-describedby` form errors, ≥ 4.5:1 contrast |
-| Testing | Vitest + React Testing Library + jsdom (**31 automated tests** across validation, LLM schemas, auditor invariants, extreme-ratio/custom-event orchestration, ICS/Markdown injection defense, Gemini JSON parsing, and WCAG UI flows) |
+| Frontend & Efficiency | React 19 (`React.memo`, `useMemo`, `useCallback`, `React.lazy` modals), TypeScript (strict), Vite 6 (dynamic code-splitting for `@google/genai`), bounded LRU plan cache, O(1) clash lookup, Tailwind CSS |
+| Google Services | Google Gemini API (`@google/genai` `gemini-2.5-flash` with timeout + exponential backoff), Google Calendar deep links + RFC 5545 `.ics`, Google Cloud Run (multi-stage `Dockerfile` + hardened `nginx.conf` with `/healthz` + `cloudbuild.yaml`) |
+| Security & Validation | Strict Zod input + LLM output schemas, XSS/CRLF ICS/Markdown injection sanitization, secret-redacted error handling, memory-only BYOK, CSP / HSTS / COOP / `X-Frame-Options` / `X-Content-Type-Options` headers, `server_tokens off` |
+| Accessibility (WCAG 2.1 AA) | Semantic HTML5 landmarks, skip-to-content link, `prefers-reduced-motion` support, `aria-live="polite"` War Room updates, WAI-ARIA arrow-key tabs, `aria-valuenow`/`aria-valuetext` sliders, `aria-pressed` toggles, focus-trapped Escape-closable modals, `aria-invalid`/`aria-describedby` form errors, ≥ 4.5:1 contrast |
+| Testing | Vitest + React Testing Library + jsdom (**38 automated tests** across validation, LLM schemas, Gemini retry/backoff, auditor invariants, LRU caching, extreme-ratio orchestration, ICS/Markdown injection defense, and WCAG UI flows) |
 
 ---
 
@@ -85,4 +109,4 @@ npm run build
 ## Cloud Deployment (Vercel & Google Cloud Run)
 
 - **Vercel**: Pre-configured via `vercel.json` with SPA routing and strict security headers (CSP, HSTS, COOP, `X-Frame-Options: DENY`).
-- **Google Cloud Run**: Pre-configured via multi-stage `Dockerfile`, `.dockerignore`, `nginx.conf` (port `8080`, `/healthz` readiness probe, gzip, and full security headers across `/` and `/assets/`), and `cloudbuild.yaml`.
+- **Google Cloud Run**: Pre-configured via multi-stage `Dockerfile`, `.dockerignore`, `nginx.conf` (port `8080`, `/healthz` readiness probe, `server_tokens off`, gzip, and full security headers across `/` and `/assets/`), and `cloudbuild.yaml`.
