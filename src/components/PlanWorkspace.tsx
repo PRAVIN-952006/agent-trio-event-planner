@@ -1,18 +1,5 @@
 import { memo, useCallback, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  CalendarPlus,
-  CheckSquare,
-  Clock,
-  FileJson,
-  FileText,
-  GitCompare,
-  IndianRupee,
-  Printer,
-  RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
-} from 'lucide-react';
+import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import type {
   BudgetItem,
   ChecklistItem,
@@ -28,8 +15,13 @@ import { ScheduleTab } from './workspace/ScheduleTab';
 import { BudgetTab } from './workspace/BudgetTab';
 import { ChecklistTab } from './workspace/ChecklistTab';
 import { DiffTab } from './workspace/DiffTab';
-
-type WorkspaceTab = 'schedule' | 'budget' | 'checklist' | 'diff';
+import { ExportToolbar } from './workspace/ExportToolbar';
+import { LiveAuditBanner } from './workspace/LiveAuditBanner';
+import {
+  WorkspaceTabBar,
+  type WorkspaceTab,
+  type WorkspaceTabItem,
+} from './workspace/WorkspaceTabBar';
 
 interface PlanWorkspaceProps {
   result: TrioRunResult;
@@ -129,7 +121,11 @@ export const PlanWorkspace = memo(function PlanWorkspace({ result }: PlanWorkspa
     triggerFileDownload(payload, `${slug || 'event-plan'}.json`, 'application/json;charset=utf-8');
   }, [budget, checklist, liveAudit.readinessScore, result.auditV1.issues, result.input, schedule]);
 
-  const tabs: Array<{ id: WorkspaceTab; label: string; badge: string }> = useMemo(
+  const handlePrint = useCallback(() => {
+    window.print();
+  }, []);
+
+  const tabs: WorkspaceTabItem[] = useMemo(
     () => [
       { id: 'schedule', label: 'Schedule', badge: `${schedule.length} blocks` },
       { id: 'budget', label: 'Budget Split', badge: formatINR(totalAllocated) },
@@ -148,7 +144,6 @@ export const PlanWorkspace = memo(function PlanWorkspace({ result }: PlanWorkspa
       aria-labelledby="verified-plan-heading"
       className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
     >
-      {/* Top Plan Header & Export Actions */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -180,137 +175,24 @@ export const PlanWorkspace = memo(function PlanWorkspace({ result }: PlanWorkspa
           </p>
         </div>
 
-        <div className="no-print flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportICS}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
-          >
-            <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
-            Export .ics
-          </button>
-          <button
-            type="button"
-            onClick={handleExportMarkdown}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-            Markdown
-          </button>
-          <button
-            type="button"
-            onClick={handleExportJSON}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
-            JSON
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-            Print / PDF
-          </button>
-        </div>
+        <ExportToolbar
+          onExportICS={handleExportICS}
+          onExportMarkdown={handleExportMarkdown}
+          onExportJSON={handleExportJSON}
+          onPrint={handlePrint}
+        />
       </div>
 
-      {/* Live Devil's Advocate Alert Banner if user edits introduce overrun or clash */}
       {!liveAudit.approved && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
-            <div>
-              <p className="font-bold">
-                Devil’s Advocate Live Warning ({liveAudit.issues.length} active issue
-                {liveAudit.issues.length === 1 ? '' : 's'})
-              </p>
-              <p className="mt-0.5 text-rose-800">
-                {liveAudit.issues.map((i) => i.title).join(' · ')}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {isOverBudget && (
-              <button
-                type="button"
-                onClick={handleAutoRebalance}
-                className="rounded-lg bg-rose-700 px-3 py-1.5 font-semibold text-white hover:bg-rose-800"
-              >
-                Auto-Rebalance to Cap
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleResetPlan}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-3 py-1.5 font-semibold text-rose-800 hover:bg-rose-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Restore Verified v2
-            </button>
-          </div>
-        </div>
+        <LiveAuditBanner
+          issues={liveAudit.issues}
+          isOverBudget={isOverBudget}
+          onAutoRebalance={handleAutoRebalance}
+          onResetPlan={handleResetPlan}
+        />
       )}
 
-      {/* Accessible Tab Bar (WAI-ARIA Tabs Pattern: ArrowLeft/ArrowRight/Home/End) */}
-      <div
-        role="tablist"
-        aria-label="Verified event plan sections"
-        onKeyDown={(e) => {
-          const currentIdx = tabs.findIndex((t) => t.id === activeTab);
-          if (currentIdx === -1) return;
-          let nextIdx = currentIdx;
-          if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
-          else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
-          else if (e.key === 'Home') nextIdx = 0;
-          else if (e.key === 'End') nextIdx = tabs.length - 1;
-          else return;
-          e.preventDefault();
-          const nextTab = tabs[nextIdx];
-          setActiveTab(nextTab.id);
-          document.getElementById(`tab-${nextTab.id}`)?.focus();
-        }}
-        className="no-print mt-5 flex flex-wrap gap-2 border-b border-slate-200 pb-3"
-      >
-        {tabs.map((tab) => {
-          const selected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              id={`tab-${tab.id}`}
-              type="button"
-              role="tab"
-              tabIndex={selected ? 0 : -1}
-              aria-selected={selected}
-              aria-controls={`panel-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                selected
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              {tab.id === 'schedule' && <Clock className="h-4 w-4" aria-hidden="true" />}
-              {tab.id === 'budget' && <IndianRupee className="h-4 w-4" aria-hidden="true" />}
-              {tab.id === 'checklist' && <CheckSquare className="h-4 w-4" aria-hidden="true" />}
-              {tab.id === 'diff' && <GitCompare className="h-4 w-4" aria-hidden="true" />}
-              <span>{tab.label}</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-xs ${
-                  selected ? 'bg-white/20 text-white' : 'bg-white text-slate-600'
-                }`}
-              >
-                {tab.badge}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <WorkspaceTabBar tabs={tabs} activeTab={activeTab} onSelectTab={setActiveTab} />
 
       {activeTab === 'schedule' && (
         <ScheduleTab

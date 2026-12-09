@@ -1,8 +1,9 @@
-import { memo, useState, type FormEvent } from 'react';
-import { Calendar, IndianRupee, Play, Sparkles, Users, Zap } from 'lucide-react';
+import { memo, useCallback, useState, type FormEvent } from 'react';
+import { Calendar, IndianRupee, Play, Users } from 'lucide-react';
 import type { EventInput, EventPreset, VenueType } from '../types/event';
 import { EVENT_PRESETS } from '../data/presets';
 import { validateEventInput } from '../lib/validation';
+import { PresetSelector } from './PresetSelector';
 
 interface EventFormProps {
   isRunning: boolean;
@@ -21,18 +22,21 @@ export const EventForm = memo(function EventForm({ isRunning, onSubmit }: EventF
   const [errors, setErrors] = useState<Partial<Record<keyof EventInput, string>>>({});
   const [activePresetId, setActivePresetId] = useState<string>(EVENT_PRESETS[0].id);
 
-  const handlePresetClick = (preset: EventPreset) => {
-    setActivePresetId(preset.id);
-    setEventType(preset.input.eventType);
-    setEventTitle(preset.input.eventTitle);
-    setEventDate(preset.input.eventDate);
-    setBudget(String(preset.input.budget));
-    setGuestCount(String(preset.input.guestCount));
-    setVenueType(preset.input.venueType);
-    setNotes(preset.input.notes ?? '');
-    setErrors({});
-    onSubmit(preset.input);
-  };
+  const handlePresetClick = useCallback(
+    (preset: EventPreset) => {
+      setActivePresetId(preset.id);
+      setEventType(preset.input.eventType);
+      setEventTitle(preset.input.eventTitle);
+      setEventDate(preset.input.eventDate);
+      setBudget(String(preset.input.budget));
+      setGuestCount(String(preset.input.guestCount));
+      setVenueType(preset.input.venueType);
+      setNotes(preset.input.notes ?? '');
+      setErrors({});
+      onSubmit(preset.input);
+    },
+    [onSubmit]
+  );
 
   const handleFormSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -71,42 +75,11 @@ export const EventForm = memo(function EventForm({ isRunning, onSubmit }: EventF
         </div>
       </div>
 
-      {/* 1-Click Judge Presets */}
-      <div className="mb-6">
-        <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600">
-          <Zap className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-          1-Click Instant Scenarios
-        </p>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {EVENT_PRESETS.map((preset) => {
-            const isSelected = activePresetId === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                aria-pressed={isSelected}
-                disabled={isRunning}
-                onClick={() => handlePresetClick(preset)}
-                className={`group rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                  isSelected
-                    ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-500'
-                    : 'border-slate-200 bg-slate-50/60 hover:border-indigo-300 hover:bg-indigo-50/30'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold text-slate-900">{preset.label}</span>
-                  <Sparkles
-                    className={`h-4 w-4 ${isSelected ? 'text-indigo-600' : 'text-slate-500 group-hover:text-indigo-500'}`}
-                    aria-hidden="true"
-                  />
-                </div>
-                <p className="mt-1 text-xs font-semibold text-indigo-700">{preset.badge}</p>
-                <p className="mt-1 text-xs text-slate-600">{preset.tagline}</p>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <PresetSelector
+        activePresetId={activePresetId}
+        isRunning={isRunning}
+        onSelect={handlePresetClick}
+      />
 
       <form onSubmit={handleFormSubmit} noValidate className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

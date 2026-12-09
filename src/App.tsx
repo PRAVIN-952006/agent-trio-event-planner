@@ -103,10 +103,13 @@ export function App() {
           className="mx-auto max-w-7xl space-y-6 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
         >
           {/* Concise Hero Banner */}
-          <section className="no-print rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 text-white shadow-sm">
+          <section
+            aria-labelledby="hero-heading"
+            className="no-print rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 text-white shadow-sm"
+          >
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="max-w-2xl">
-                <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+                <h1 id="hero-heading" className="text-2xl font-extrabold tracking-tight sm:text-3xl">
                   Plan Any Event With a Self-Correcting 3-Agent Team
                 </h1>
                 <p className="mt-2 text-sm leading-relaxed text-indigo-100">

@@ -8,12 +8,8 @@ import {
   RefreshCcw,
   ShieldAlert,
 } from 'lucide-react';
-import type {
-  AgentLogEntry,
-  MastermindStep,
-  PipelineStage,
-  TrioRunResult,
-} from '../types/event';
+import type { AgentLogEntry, PipelineStage, TrioRunResult } from '../types/event';
+import { WarRoomTranscript } from './WarRoomTranscript';
 
 interface AgentWarRoomProps {
   stage: PipelineStage;
@@ -190,6 +186,7 @@ export const AgentWarRoom = memo(function AgentWarRoom({
 
       {/* Explicit Revision Loop Visual Track */}
       <div
+        role="group"
         aria-label="Multi-agent revision loop stages"
         className="mt-4 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700"
       >
@@ -214,81 +211,7 @@ export const AgentWarRoom = memo(function AgentWarRoom({
         </span>
       </div>
 
-      {/* Mastermind Breakdown + Live Agent Logs */}
-      {result && (
-        <div className="mt-5 grid gap-5 lg:grid-cols-2">
-          <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              Mastermind Task Decomposition ({result.mastermindSteps.length} Assigned Steps)
-            </h3>
-            <ol className="mt-2.5 space-y-2">
-              {result.mastermindSteps.map((step: MastermindStep) => (
-                <li
-                  key={step.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900">
-                      {step.order}. {step.title}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        step.assignedTo === 'devils_advocate'
-                          ? 'bg-rose-100 text-rose-800'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      → {step.assignedTo === 'devils_advocate' ? 'Devil’s Advocate' : 'Workhorse'}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-600">{step.constraints}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
-
-          <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              Agent Execution & Rework Transcript
-            </h3>
-            <ol className="mt-2.5 space-y-2">
-              {logs.map((entry) => {
-                const badgeClass =
-                  entry.agent === 'mastermind'
-                    ? 'bg-indigo-100 text-indigo-800'
-                    : entry.agent === 'workhorse'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-rose-100 text-rose-800';
-                const label =
-                  entry.agent === 'mastermind'
-                    ? 'Mastermind'
-                    : entry.agent === 'workhorse'
-                      ? 'Workhorse'
-                      : 'Devil’s Advocate';
-                return (
-                  <li
-                    key={entry.id}
-                    className="rounded-xl border border-slate-200 bg-white p-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}>
-                        {label}
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-600">
-                        {entry.timestamp}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-xs font-semibold text-slate-900">
-                      {entry.headline}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-600">{entry.detail}</p>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        </div>
-      )}
+      {result && <WarRoomTranscript steps={result.mastermindSteps} logs={logs} />}
     </section>
   );
 });
