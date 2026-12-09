@@ -8,7 +8,16 @@
 
 An interactive, **self-correcting multi-agent AI Event Planner** where **Mastermind**, **Workhorse**, and **Devil's Advocate** collaborate—through a real **rejection and rework loop**—to transform an event type, date, ₹ budget, and guest count into a verified **Schedule**, **Budget Split**, and **Checklist**.
 
-![The Agent Trio — AI Event Planner UI](docs/event-brief.jpg)
+## Live Product Showcase
+
+### 1. Zod-Validated Event Brief & 1-Click Scenarios
+![The Agent Trio — Event Brief & Instant Scenarios](docs/event-brief.jpg)
+
+### 2. Live 3-Agent War Room (Draft v1 Rejected at 20/100 → Rework → Approved at 98/100)
+![The Agent Trio — Live 3-Agent War Room & Rework Transcript](docs/war-room-rework.jpg)
+
+### 3. Verified Event Plan Workspace (Zero-Clash Schedule, Budget Split, Checklist, Diff & Exports)
+![The Agent Trio — Verified Event Plan Workspace](docs/verified-workspace.jpg)
 
 ---
 
