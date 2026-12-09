@@ -1,6 +1,7 @@
 # The Agent Trio — AI Event Planner
 
-> **Live Demo**: *Deploying now — link updated immediately after deploy*  
+> **Live Demo**: https://agent-trio-event-planner-eta.vercel.app  
+> **GitHub Repo**: https://github.com/PRAVIN-952006/agent-trio-event-planner  
 > **Hackathon**: PromptWars × Syntax Squad (Hack2skill × Google for Developers)  
 > **Problem Statement**: *The Agent Trio (AI Event Planner)*
 
