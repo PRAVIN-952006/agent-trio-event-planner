@@ -2,10 +2,22 @@
 
 > **Live Demo**: https://agent-trio-event-planner-eta.vercel.app  
 > **GitHub Repo**: https://github.com/PRAVIN-952006/agent-trio-event-planner  
+> **Structured Prompt Engineering Log**: [`PROMPTS.md`](./PROMPTS.md)  
 > **Hackathon**: PromptWars × Syntax Squad (Hack2skill × Google for Developers)  
 > **Problem Statement**: *The Agent Trio (AI Event Planner)*
 
-An interactive, self-correcting multi-agent AI Event Planner where **Mastermind**, **Workhorse**, and **Devil's Advocate** collaborate—through a real **rejection and rework loop**—to transform an event type, date, ₹ budget, and guest count into a verified **Schedule**, **Budget Split**, and **Checklist**.
+An interactive, **self-correcting multi-agent AI Event Planner** where **Mastermind**, **Workhorse**, and **Devil's Advocate** collaborate—through a real **rejection and rework loop**—to transform an event type, date, ₹ budget, and guest count into a verified **Schedule**, **Budget Split**, and **Checklist**.
+
+![The Agent Trio — AI Event Planner UI](docs/event-brief.jpg)
+
+---
+
+## 60-Second Live Walkthrough (For Judges)
+
+1. **Watch the Real Rejection → Rework Loop**: Open [the live app](https://agent-trio-event-planner-eta.vercel.app), pick any preset (or test an extreme brief like `₹5,000` for `500 guests`), and click **Run Agent Trio**. Watch **Mastermind** decompose 5 constrained steps, **Workhorse** produce Draft v1, **Devil's Advocate** reject Draft v1 with exact ₹ overruns and minute-level clashes, and **Workhorse** ship **Verified Plan v2 (Readiness: 98/100)**.
+2. **Inspect the Caught & Fixed Diff**: Open the **Caught & Fixed Diff** tab to verify before-vs-after totals (100% cap compliance, 10% contingency reserve, zero overlaps, and full operational safeguards).
+3. **Trigger Live Devil's Advocate Guardrails**: In **Budget Split**, drag any category slider over your budget cap—or overlap two blocks in **Schedule**—to watch Devil's Advocate catch the defect in real time with 1-click **Auto-Rebalance to Cap** and **Restore Verified v2**.
+4. **Inspect Prompts, Live Gemini & Exports**: Click **Agent Prompts** in the header (or read [`PROMPTS.md`](./PROMPTS.md)) to review the structured system prompts for all three agents, optionally plug in a memory-only **Gemini API Key** (`gemini-2.5-flash`), and export via **Google Calendar**, RFC 5545 **`.ics`**, **Markdown**, **JSON**, or **Print / PDF**.
 
 ---
 
@@ -65,6 +77,17 @@ Instead of trusting a single LLM pass, the application implements a **5-stage ad
 4. **Workhorse (Revision v2)** (*Rework Specialist*): Applies 100% of Devil's Advocate's tickets to produce **Verified Plan v2** (exact cap rebalance + 10% contingency, zero overlaps, setup block, and full operational safeguards).
 5. **Devil's Advocate (Final Sign-Off)** (*Quality Gatekeeper*): Re-audits v2, verifies zero blocking defects remain, awards a transparent **Plan Readiness Score (0–100)**, and renders the **Caught & Fixed Diff** trail.
 6. **Live Post-Plan Guardrails**: Dragging any budget slider past the cap or editing schedule times into a clash triggers an immediate **Devil's Advocate Live Warning** with 1-click **Auto-Rebalance to Cap** or **Restore Verified v2**.
+
+---
+
+## Stress-Tested Real-World Scenarios
+
+| Scenario | What Breaks Naive Planners | How The Agent Trio Handles It |
+| --- | --- | --- |
+| **Extreme Micro-Budget** (`₹5,000` / `500 guests`) | Allocates impossible ₹10/head catering or exceeds cap | Flags `< ₹80/guest` feasibility risk, locks 10% contingency, and injects in-kind sponsor / BYO hydration mitigation |
+| **Outdoor Large Fest** (`250+ guests`, `outdoor`) | Omits crowd permits, first-aid, and rain contingency | Automatically mandates crowd marshals, municipal/campus permits, weather canopy backup, and pre-event AV soundcheck |
+| **Schedule Overlap & Post-Edit Drift** | Silently exports broken overlapping calendar invites | Minute-level interval detector rejects overlaps in v1 and triggers live warnings if a user edits blocks into a clash |
+| **Offline / Rate-Limited LLM** | Crashes or stalls on 429/timeout | Retries with exponential backoff (25s timeout) and seamlessly falls back to the deterministic 3-agent engine |
 
 ---
 
