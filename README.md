@@ -98,9 +98,10 @@ npm install
 # 2. Run the development server (Instant Demo Mode works with zero setup)
 npm run dev
 
-# 3. Run full verification suite (tests, lint, production build)
-npm test
+# 3. Run full verification suite (typecheck, lint, tests, production build)
+npm run typecheck
 npm run lint
+npm test
 npm run build
 ```
 
@@ -109,4 +110,4 @@ npm run build
 ## Cloud Deployment (Vercel & Google Cloud Run)
 
 - **Vercel**: Pre-configured via `vercel.json` with SPA routing and strict security headers (CSP, HSTS, COOP, `X-Frame-Options: DENY`).
-- **Google Cloud Run**: Pre-configured via multi-stage `Dockerfile`, `.dockerignore`, `nginx.conf` (port `8080`, `/healthz` readiness probe, `server_tokens off`, gzip, and full security headers across `/` and `/assets/`), and `cloudbuild.yaml`.
+- **Google Cloud Run**: Pre-configured via multi-stage non-root `Dockerfile` (`nginxinc/nginx-unprivileged:1.27-alpine`, `USER 101`, `HEALTHCHECK` on `/healthz`), `.dockerignore`, `nginx.conf` (port `8080`, `/healthz` readiness probe, `server_tokens off`, gzip, and full security headers across `/` and `/assets/`), and `cloudbuild.yaml`.
