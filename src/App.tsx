@@ -1,0 +1,162 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Info } from 'lucide-react';
+import type { AgentLogEntry, EventInput, PipelineStage, TrioRunResult } from './types/event';
+import { runAgentTrio } from './agents/orchestrator';
+import { EVENT_PRESETS } from './data/presets';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Header } from './components/Header';
+import { EventForm } from './components/EventForm';
+import { AgentWarRoom } from './components/AgentWarRoom';
+import { PlanWorkspace } from './components/PlanWorkspace';
+import { ApiKeyModal } from './components/ApiKeyModal';
+import { PromptsModal } from './components/PromptsModal';
+
+const ENV_API_KEY = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() || '';
+const ENV_MODEL = (import.meta.env.VITE_GEMINI_MODEL as string | undefined)?.trim() || 'gemini-2.5-flash';
+
+export function App() {
+  const [apiKey, setApiKey] = useState<string>(ENV_API_KEY);
+  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
+  const [isPromptsModalOpen, setIsPromptsModalOpen] = useState(false);
+
+  const [stage, setStage] = useState<PipelineStage>('idle');
+  const [logs, setLogs] = useState<AgentLogEntry[]>([]);
+  const [result, setResult] = useState<TrioRunResult | null>(null);
+  const [isRunning, setIsRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  const didInitialAutoRun = useRef(false);
+
+  const handleRunTrio = useCallback(
+    async (input: EventInput, stepDelayMs = 320) => {
+      setIsRunning(true);
+      setRunError(null);
+      setLogs([]);
+      setResult(null);
+
+      try {
+        const trioResult = await runAgentTrio(
+          input,
+          { apiKey, model: ENV_MODEL, stepDelayMs },
+          {
+            onStageChange: (nextStage, logEntry) => {
+              setStage(nextStage);
+              setLogs((prev) => [...prev, logEntry]);
+            },
+          }
+        );
+        setResult(trioResult);
+      } catch (err) {
+        setRunError(
+          err instanceof Error ? err.message : 'Failed to generate event plan. Please try again.'
+        );
+        setStage('idle');
+      } finally {
+        setIsRunning(false);
+      }
+    },
+    [apiKey]
+  );
+
+  // Auto-run the flagship College Tech Fest scenario once on initial load so judges immediately see the full trio in action
+  useEffect(() => {
+    if (!didInitialAutoRun.current) {
+      didInitialAutoRun.current = true;
+      void handleRunTrio(EVENT_PRESETS[0].input, 120);
+    }
+  }, [handleRunTrio]);
+
+  return (
+    <ErrorBoundary>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
+      <div className="min-h-screen bg-slate-50 text-slate-900">
+        <Header
+          hasApiKey={apiKey.length > 0}
+          onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
+          onOpenPromptsModal={() => setIsPromptsModalOpen(true)}
+        />
+
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8"
+        >
+          {/* Concise Hero Banner */}
+          <section className="rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 text-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="max-w-2xl">
+                <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+                  Plan Any Event With a Self-Correcting 3-Agent Team
+                </h1>
+                <p className="mt-2 text-sm leading-relaxed text-indigo-100">
+                  <strong className="font-semibold text-white">Mastermind</strong> splits the brief,{' '}
+                  <strong className="font-semibold text-white">Workhorse</strong> builds your
+                  schedule, ₹ budget, and checklist, and{' '}
+                  <strong className="font-semibold text-white">Devil’s Advocate</strong> catches
+                  overspending, time clashes, and blind spots—forcing a verified revision before you
+                  ever ship.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <span className="rounded-lg bg-white/10 px-3 py-1.5 font-semibold text-indigo-100">
+                  Google Gemini API (`@google/genai`)
+                </span>
+                <span className="rounded-lg bg-white/10 px-3 py-1.5 font-semibold text-emerald-200">
+                  Google Calendar + .ics Sync
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {runError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
+            >
+              {runError}
+            </div>
+          )}
+
+          {result?.fallbackNotice && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
+            >
+              <Info className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{result.fallbackNotice}</span>
+            </div>
+          )}
+
+          <EventForm isRunning={isRunning} onSubmit={(input) => void handleRunTrio(input)} />
+
+          <AgentWarRoom stage={stage} logs={logs} result={result} />
+
+          {result && <PlanWorkspace key={result.generatedAt} result={result} />}
+        </main>
+
+        <footer className="mt-10 border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-500">
+          <p>
+            Built for <strong>PromptWars × Syntax Squad</strong> (Hack2skill × Google for
+            Developers) · Powered by Google Gemini API & Deterministic Audit Guardrails.
+          </p>
+        </footer>
+
+        <ApiKeyModal
+          isOpen={isApiKeyModalOpen}
+          currentKey={apiKey}
+          onSave={setApiKey}
+          onClose={() => setIsApiKeyModalOpen(false)}
+        />
+
+        <PromptsModal
+          isOpen={isPromptsModalOpen}
+          onClose={() => setIsPromptsModalOpen(false)}
+        />
+      </div>
+    </ErrorBoundary>
+  );
+}
+
+export default App;
