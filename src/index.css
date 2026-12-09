@@ -11,6 +11,12 @@
     outline: 2px solid #4f46e5;
     outline-offset: 2px;
   }
+
+  /* Allow skip-link programmatic focus on <main> without drawing a giant stray focus box */
+  main[tabindex='-1']:focus,
+  main[tabindex='-1']:focus-visible {
+    outline: none;
+  }
 }
 
 .skip-link {
@@ -30,10 +36,18 @@
   top: 12px;
 }
 
+.print-only {
+  display: none;
+}
+
 @media print {
   header,
+  footer,
   .no-print {
     display: none !important;
+  }
+  .print-only {
+    display: block !important;
   }
   body {
     background: #ffffff !important;

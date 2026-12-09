@@ -7,14 +7,67 @@ import type {
   ScheduleItem,
 } from '../types/event';
 import { formatINR } from '../lib/format';
-import { auditPlan } from './auditor';
+import { rebalanceBudgetToCap } from './auditor';
 
-function roundTo100(value: number): number {
-  return Math.max(500, Math.round(value / 100) * 100);
+type EventArchetype =
+  | 'fest'
+  | 'workshop'
+  | 'wedding'
+  | 'corporate'
+  | 'birthday'
+  | 'community';
+
+function roundAllocation(value: number, cap: number): number {
+  const step = cap < 5000 ? 50 : 100;
+  return Math.max(step, Math.round(value / step) * step);
+}
+
+function getArchetype(eventType: string): EventArchetype {
+  const lower = eventType.toLowerCase();
+  if (/fest|hackathon|summit|conference|symposium|college/.test(lower)) return 'fest';
+  if (/workshop|bootcamp|seminar|lab|training|meetup|class/.test(lower)) return 'workshop';
+  if (/wedding|reception|engagement|sangeet|marriage|ceremony/.test(lower)) return 'wedding';
+  if (/corporate|offsite|townhall|launch|retreat|networking|board|summit/.test(lower))
+    return 'corporate';
+  if (/birthday|anniversary|party|bash|celebration/.test(lower)) return 'birthday';
+  return 'community';
+}
+
+interface ParsedNotesHints {
+  targetHours: number | null;
+  dietaryNote: string | null;
+  needsLivestream: boolean;
+}
+
+function parseNotesHints(notes?: string): ParsedNotesHints {
+  if (!notes) return { targetHours: null, dietaryNote: null, needsLivestream: false };
+  const hourMatch = /\b([1-4])\s*-?\s*(?:hr|hour)s?\b/i.exec(notes);
+  const targetHours = hourMatch
+    ? Number(hourMatch[1])
+    : /half[- ]?day/i.test(notes)
+      ? 4
+      : null;
+
+  let dietaryNote: string | null = null;
+  if (/vegan/i.test(notes)) dietaryNote = '100% vegan menu';
+  else if (/jain/i.test(notes)) dietaryNote = 'Jain & vegetarian menu';
+  else if (/veg(etarian)?/i.test(notes)) dietaryNote = 'vegetarian menu';
+
+  const needsLivestream = /live ?stream|youtube|zoom|broadcast|record/i.test(notes);
+  return { targetHours, dietaryNote, needsLivestream };
+}
+
+function toHHMM(mins: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 55, Math.round(mins)));
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
 }
 
 export function generateDemoMastermindSteps(input: EventInput): MastermindStep[] {
   const perGuest = Math.round(input.budget / input.guestCount);
+  const tightRatioNote =
+    perGuest < 80
+      ? ' Ultra-tight cap: prioritize zero-cost/sponsor refreshments.'
+      : '';
   return [
     {
       id: 'step-1',
@@ -23,7 +76,7 @@ export function generateDemoMastermindSteps(input: EventInput): MastermindStep[]
       assignedTo: 'workhorse',
       deliverable: 'budget',
       priority: 'critical',
-      constraints: `Hard cap ${formatINR(input.budget)} (${formatINR(perGuest)}/guest for ${input.guestCount} guests); reserve >=10% contingency.`,
+      constraints: `Hard cap ${formatINR(input.budget)} (${formatINR(perGuest)}/guest for ${input.guestCount} guests); reserve >=10% contingency.${tightRatioNote}`,
       status: 'completed',
     },
     {
@@ -33,7 +86,7 @@ export function generateDemoMastermindSteps(input: EventInput): MastermindStep[]
       assignedTo: 'workhorse',
       deliverable: 'schedule',
       priority: 'critical',
-      constraints: `Full ${input.eventType} timeline on ${input.eventDate} with setup, registration, core program, dining, and wrap-up; zero overlaps.`,
+      constraints: `Tailored ${input.eventType} timeline on ${input.eventDate} with setup, arrival, core program, dining, and wrap-up; zero overlaps.`,
       status: 'completed',
     },
     {
@@ -53,7 +106,8 @@ export function generateDemoMastermindSteps(input: EventInput): MastermindStep[]
       assignedTo: 'devils_advocate',
       deliverable: 'audit',
       priority: 'critical',
-      constraints: 'Reject Draft v1 if spend > cap, any time windows collide, contingency < 8%, or safety/AV/weather safeguards are missing.',
+      constraints:
+        'Reject Draft v1 if spend > cap, any time windows collide, contingency < 8%, per-guest ratio is infeasible, or safety/AV/weather safeguards are missing.',
       status: 'completed',
     },
     {
@@ -63,140 +117,248 @@ export function generateDemoMastermindSteps(input: EventInput): MastermindStep[]
       assignedTo: 'workhorse',
       deliverable: 'audit',
       priority: 'high',
-      constraints: 'Resolve 100% of critical/high Devil’s Advocate tickets and achieve Plan Readiness Score >= 90/100.',
+      constraints:
+        'Resolve 100% of critical/high Devil’s Advocate tickets and achieve Plan Readiness Score >= 90/100.',
       status: 'completed',
     },
   ];
 }
 
-function getArchetype(eventType: string): 'fest' | 'workshop' | 'birthday' | 'generic' {
-  const lower = eventType.toLowerCase();
-  if (/fest|hackathon|summit|conference|symposium|college/.test(lower)) return 'fest';
-  if (/workshop|bootcamp|seminar|lab|training|meetup/.test(lower)) return 'workshop';
-  if (/birthday|party|anniversary|celebration|wedding|reception/.test(lower)) return 'birthday';
-  return 'generic';
+function buildArchetypeBudgetV1(
+  archetype: EventArchetype,
+  input: EventInput,
+  dietaryNote: string | null
+): BudgetItem[] {
+  const cap = input.budget;
+  const dietSuffix = dietaryNote ? ` (${dietaryNote})` : '';
+  const isUltraTight = cap / input.guestCount < 80;
+
+  if (archetype === 'fest') {
+    return [
+      {
+        id: 'bud-1',
+        category: 'Venue & Stage Infrastructure',
+        allocated: roundAllocation(cap * 0.28, cap),
+        rationale: 'Main auditorium, stalls, barricade rentals & generator backup.',
+        isEssential: true,
+      },
+      {
+        id: 'bud-2',
+        category: isUltraTight ? 'Hydration & Sponsor Refreshments' : 'Food & Refreshments',
+        allocated: roundAllocation(cap * 0.34, cap),
+        rationale: isUltraTight
+          ? `Water dispensers & partner-sponsored snacks for ${input.guestCount} attendees${dietSuffix}.`
+          : `Breakfast snacks, lunch boxes, and hydration stations for ${input.guestCount} attendees${dietSuffix}.`,
+        isEssential: true,
+      },
+      {
+        id: 'bud-3',
+        category: 'AV, Lighting & Live Stream',
+        allocated: roundAllocation(cap * 0.18, cap),
+        rationale: 'LED backdrop, wireless lapel mics, PA speakers & technician crew.',
+        isEssential: true,
+      },
+      {
+        id: 'bud-4',
+        category: 'Prizes, Certificates & Swag Kits',
+        allocated: roundAllocation(cap * 0.2, cap),
+        rationale: 'Winner trophies, participant lanyards, stickers & printed badges.',
+        isEssential: false,
+      },
+      {
+        id: 'bud-5',
+        category: 'Marketing, Banners & Photography',
+        allocated: roundAllocation(cap * 0.12, cap),
+        rationale: 'Campus standees, social reels videographer & stage photography.',
+        isEssential: false,
+      },
+    ];
+  }
+
+  if (archetype === 'workshop') {
+    return [
+      {
+        id: 'bud-1',
+        category: 'Training Hall & Wi-Fi Upgrade',
+        allocated: roundAllocation(cap * 0.26, cap),
+        rationale: 'Classroom-style seating, dedicated router & power strips per table.',
+        isEssential: true,
+      },
+      {
+        id: 'bud-2',
+        category: isUltraTight ? 'Hydration & Tea Counter' : 'Food, Tea & Working Lunch',
+        allocated: roundAllocation(cap * 0.36, cap),
+        rationale: isUltraTight
+          ? `Bulk drinking water & tea/coffee station for ${input.guestCount} participants${dietSuffix}.`
+          : `Morning coffee, mid-day lunch & evening tea for ${input.guestCount} builders${dietSuffix}.`,
+        isEssential: true,
+      },
+      {
+        id: 'bud-3',
+        category: 'AV, Projector & Recording',
+        allocated: roundAllocation(cap * 0.18, cap),
+        rationale: 'HD projector, dual handheld mics & screen capture setup.',
+        isEssential: true,
+      },
+      {
+        id: 'bud-4',
+        category: 'Workshop Kits & Print Handbooks',
+        allocated: roundAllocation(cap * 0.2, cap),
+        rationale: 'Notebooks, pens, printed prompt cheat-sheets & completion certificates.',
+        isEssential: false,
+      },
+      {
+        id: 'bud-5',
+        category: 'Speaker Honorarium & Branding',
+        allocated: roundAllocation(cap * 0.12, cap),
+        rationale: 'Guest mentor gift hamper, backdrop banner & event photography.',
+        isEssential: false,
+      },
+    ];
+  }
+
+  if (archetype === 'wedding') {
+    return [
+      {
+        id: 'bud-1',
+        category: 'Ceremony Venue & Seating',
+        allocated: roundAllocation(cap * 0.28, cap),
+        rationale: `Reserved ${input.venueType} ceremony & banquet space with guest seating.`,
+        isEssential: true,
+      },
+      {
+        id: 'bud-2',
+        category: isUltraTight ? 'Light Refreshments & Hydration' : 'Wedding Catering & Dining',
+        allocated: roundAllocation(cap * 0.38, cap),
+        rationale: isUltraTight
+          ? `Beverage counter & family-assisted snacks for ${input.guestCount} guests${dietSuffix}.`
+          : `Welcome drinks, plated/buffet meal & dessert service for ${input.guestCount} guests${dietSuffix}.`,
+        isEssential: true,
+      },
+      {
+        id: 'bud-3',
+        category: 'Floral Decor, Stage & Lighting',
+        allocated: roundAllocation(cap * 0.22, cap),
+        rationale: 'Ceremony stage backdrop, aisle florals, ambient lighting & signage.',
+        isEssential: false,
+      },
+      {
+        id: 'bud-4',
+        category: 'Photography, Sound & Coordination',
+        allocated: roundAllocation(cap * 0.24, cap),
+        rationale: 'Candid photographer, ceremony PA mics & coordinator team.',
+        isEssential: true,
+      },
+    ];
+  }
+
+  if (archetype === 'corporate') {
+    return [
+      {
+        id: 'bud-1',
+        category: 'Conference Venue & Breakout Rooms',
+        allocated: roundAllocation(cap * 0.3, cap),
+        rationale: `Executive ${input.venueType} hall with high-speed Wi-Fi and breakout seating.`,
+        isEssential: true,
+      },
+      {
+        id: 'bud-2',
+        category: isUltraTight ? 'Coffee & Hydration Bar' : 'Executive Catering & Networking Meals',
+        allocated: roundAllocation(cap * 0.34, cap),
+        rationale: `Artisan coffee breaks, lunch & evening mixer for ${input.guestCount} attendees${dietSuffix}.`,
+        isEssential: true,
+      },
+      {
+        id: 'bud-3',
+        category: 'AV, Stage Screen & Hybrid Broadcast',
+        allocated: roundAllocation(cap * 0.22, cap),
+        rationale: 'Podium mics, confidence monitor, projector & AV technician.',
+        isEssential: true,
+      },
+      {
+        id: 'bud-4',
+        category: 'Branding, Badges & Team Merchandise',
+        allocated: roundAllocation(cap * 0.26, cap),
+        rationale: 'Lanyards, stage standees, welcome kits & event photography.',
+        isEssential: false,
+      },
+    ];
+  }
+
+  if (archetype === 'birthday') {
+    return [
+      {
+        id: 'bud-1',
+        category: 'Venue Booking & Seating',
+        allocated: roundAllocation(cap * 0.26, cap),
+        rationale: `Reserved ${input.venueType} space with lounge seating & service staff.`,
+        isEssential: true,
+      },
+      {
+        id: 'bud-2',
+        category: isUltraTight ? 'Cake, Snacks & Hydration' : 'Catering, Cake & Mocktails',
+        allocated: roundAllocation(cap * 0.42, cap),
+        rationale: `Starters, main course dinner, custom theme cake & drinks for ${input.guestCount} guests${dietSuffix}.`,
+        isEssential: true,
+      },
+      {
+        id: 'bud-3',
+        category: 'Decor, Lighting & Photo Booth',
+        allocated: roundAllocation(cap * 0.22, cap),
+        rationale: 'Fairy lights, balloon arch, table centerpieces & instant print props.',
+        isEssential: false,
+      },
+      {
+        id: 'bud-4',
+        category: 'Music, Games & Return Favors',
+        allocated: roundAllocation(cap * 0.22, cap),
+        rationale: 'Acoustic/DJ sound system, host games prizes & curated gift bags.',
+        isEssential: false,
+      },
+    ];
+  }
+
+  // Generic / Community / Charity / Sports
+  return [
+    {
+      id: 'bud-1',
+      category: 'Venue & Logistics Infrastructure',
+      allocated: roundAllocation(cap * 0.28, cap),
+      rationale: `${input.venueType} venue reservation, seating, signage & operational gear for ${input.eventType}.`,
+      isEssential: true,
+    },
+    {
+      id: 'bud-2',
+      category: isUltraTight ? 'Hydration & Community Refreshments' : 'Hospitality & Refreshments',
+      allocated: roundAllocation(cap * 0.36, cap),
+      rationale: isUltraTight
+        ? `Water stations & sponsor-supported refreshments for ${input.guestCount} guests${dietSuffix}.`
+        : `Refreshments and meal service for ${input.guestCount} attendees${dietSuffix}.`,
+      isEssential: true,
+    },
+    {
+      id: 'bud-3',
+      category: 'Audio-Visual & Stage Support',
+      allocated: roundAllocation(cap * 0.22, cap),
+      rationale: 'PA speakers, wireless mics, display screen & lighting setup.',
+      isEssential: true,
+    },
+    {
+      id: 'bud-4',
+      category: 'Program Materials, Signage & Media',
+      allocated: roundAllocation(cap * 0.26, cap),
+      rationale: 'Event banners, guest kits, photography & post-event documentation.',
+      isEssential: false,
+    },
+  ];
 }
 
-/**
- * Generates a realistic Workhorse Draft v1 that intentionally mirrors real-world first-draft AI pitfalls
- * (slight budget overrun, a real schedule overlap, missing contingency & a venue/scale blind spot)
- * so Devil's Advocate catches concrete flaws and forces a genuine Workhorse v2 rework.
- */
-export function generateDemoDraftV1(input: EventInput): PlanDraft {
-  const archetype = getArchetype(input.eventType);
-  const cap = input.budget;
-
-  // Draft v1 overshoots by ~12% and forgets a Contingency Reserve
-  const budgetV1: BudgetItem[] =
-    archetype === 'fest'
-      ? [
-          {
-            id: 'bud-1',
-            category: 'Venue & Stage Infrastructure',
-            allocated: roundTo100(cap * 0.28),
-            rationale: 'Main auditorium, outdoor stalls, barricade rentals & generator backup.',
-            isEssential: true,
-          },
-          {
-            id: 'bud-2',
-            category: 'Food & Refreshments',
-            allocated: roundTo100(cap * 0.34),
-            rationale: `Breakfast snacks, lunch boxes, and hydration stations for ${input.guestCount} attendees.`,
-            isEssential: true,
-          },
-          {
-            id: 'bud-3',
-            category: 'AV, Lighting & Live Stream',
-            allocated: roundTo100(cap * 0.18),
-            rationale: 'LED backdrop, wireless lapel mics, PA speakers & technician crew.',
-            isEssential: true,
-          },
-          {
-            id: 'bud-4',
-            category: 'Prizes, Certificates & Swag Kits',
-            allocated: roundTo100(cap * 0.2),
-            rationale: 'Winner trophies, participant lanyards, stickers & printed badges.',
-            isEssential: false,
-          },
-          {
-            id: 'bud-5',
-            category: 'Marketing, Banners & Photography',
-            allocated: roundTo100(cap * 0.12),
-            rationale: 'Campus standees, social reels videographer & stage photography.',
-            isEssential: false,
-          },
-        ]
-      : archetype === 'workshop'
-        ? [
-            {
-              id: 'bud-1',
-              category: 'Training Hall & Wi-Fi Upgrade',
-              allocated: roundTo100(cap * 0.26),
-              rationale: 'Classroom-style seating, dedicated leased-line router & power strips.',
-              isEssential: true,
-            },
-            {
-              id: 'bud-2',
-              category: 'Food, Tea & Working Lunch',
-              allocated: roundTo100(cap * 0.36),
-              rationale: `Morning coffee, mid-day buffet lunch & evening tea for ${input.guestCount} builders.`,
-              isEssential: true,
-            },
-            {
-              id: 'bud-3',
-              category: 'AV, Projector & Recording',
-              allocated: roundTo100(cap * 0.18),
-              rationale: 'HD projector, dual handheld mics & screen capture setup.',
-              isEssential: true,
-            },
-            {
-              id: 'bud-4',
-              category: 'Workshop Kits & Print Handbooks',
-              allocated: roundTo100(cap * 0.2),
-              rationale: 'Notebooks, pens, printed prompt cheat-sheets & completion certificates.',
-              isEssential: false,
-            },
-            {
-              id: 'bud-5',
-              category: 'Speaker Honorarium & Branding',
-              allocated: roundTo100(cap * 0.12),
-              rationale: 'Guest mentor gift hamper, backdrop banner & event photography.',
-              isEssential: false,
-            },
-          ]
-        : [
-            {
-              id: 'bud-1',
-              category: 'Venue Booking & Seating',
-              allocated: roundTo100(cap * 0.26),
-              rationale: `Reserved ${input.venueType} space with lounge seating & service staff.`,
-              isEssential: true,
-            },
-            {
-              id: 'bud-2',
-              category: 'Catering, Cake & Mocktails',
-              allocated: roundTo100(cap * 0.42),
-              rationale: `Starters, main course dinner, custom theme cake & drinks for ${input.guestCount} guests.`,
-              isEssential: true,
-            },
-            {
-              id: 'bud-3',
-              category: 'Decor, Lighting & Photo Booth',
-              allocated: roundTo100(cap * 0.22),
-              rationale: 'Fairy lights, balloon arch, table centerpieces & instant print props.',
-              isEssential: false,
-            },
-            {
-              id: 'bud-4',
-              category: 'Music, Games & Return Favors',
-              allocated: roundTo100(cap * 0.22),
-              rationale: 'Acoustic/DJ sound system, host games prizes & curated gift bags.',
-              isEssential: false,
-            },
-          ];
-
-  // Draft v1 has a real time clash and omits a Setup/Soundcheck block
-  const scheduleV1: ScheduleItem[] =
+function buildArchetypeScheduleV1(
+  archetype: EventArchetype,
+  input: EventInput,
+  targetHours: number | null
+): ScheduleItem[] {
+  const base: ScheduleItem[] =
     archetype === 'fest'
       ? [
           {
@@ -276,21 +438,21 @@ export function generateDemoDraftV1(input: EventInput): PlanDraft {
               id: 'sch-2',
               startTime: '10:00',
               endTime: '11:30',
-              title: 'Module 1: Multi-Agent Architecture Deep Dive',
+              title: 'Module 1: Core Concepts & Live Walkthrough',
               owner: 'Lead Instructor',
               location: 'Training Hall A',
               category: 'session',
-              notes: 'Live walkthrough of Mastermind–Workhorse–Critic loop.',
+              notes: 'Interactive walkthrough with live Q&A.',
             },
             {
               id: 'sch-3',
               startTime: '11:30',
               endTime: '13:00',
-              title: 'Hands-On Lab: Build & Prompt Engineering',
+              title: 'Hands-On Lab & Guided Build Sprint',
               owner: 'Mentor Squad',
               location: 'Training Hall A',
               category: 'activity',
-              notes: 'Guided coding sprint with 1 mentor per 15 participants.',
+              notes: 'Guided practical exercise with 1 mentor per 15 participants.',
             },
             {
               id: 'sch-4',
@@ -300,7 +462,7 @@ export function generateDemoDraftV1(input: EventInput): PlanDraft {
               owner: 'Catering Lead',
               location: 'Dining Lounge',
               category: 'food',
-              notes: 'Veg & non-veg buffet with dietary labels.',
+              notes: 'Buffet lunch with clearly labeled dietary options.',
             },
             {
               id: 'sch-5',
@@ -310,7 +472,7 @@ export function generateDemoDraftV1(input: EventInput): PlanDraft {
               owner: 'Lead Instructor',
               location: 'Training Hall A',
               category: 'session',
-              notes: 'Deploy apps live and run automated test checks.',
+              notes: 'Deploy projects live and run verification checks.',
             },
             {
               id: 'sch-6',
@@ -320,63 +482,251 @@ export function generateDemoDraftV1(input: EventInput): PlanDraft {
               owner: 'Community Manager',
               location: 'Training Hall A',
               category: 'wrapup',
-              notes: 'Top 5 demos, digital certificates, and feedback QR.',
+              notes: 'Top demos, digital certificates, and feedback QR.',
             },
           ]
-        : [
-            {
-              id: 'sch-1',
-              startTime: '18:00',
-              endTime: '18:45',
-              title: 'Guest Arrival, Welcome Drinks & Photo Booth',
-              owner: 'Host & Welcome Crew',
-              location: 'Terrace Entrance',
-              category: 'registration',
-              notes: 'Mocktails served on arrival with Polaroid guestbook.',
-            },
-            {
-              id: 'sch-2',
-              startTime: '18:30',
-              endTime: '19:30',
-              title: 'Icebreaker Games & Trivia Round',
-              owner: 'Emcee / Party Host',
-              location: 'Main Lounge Area',
-              category: 'activity',
-              notes: 'Interactive team games and trivia prizes.',
-            },
-            {
-              id: 'sch-3',
-              startTime: '19:30',
-              endTime: '20:00',
-              title: 'Cake Cutting, Toasts & Group Photos',
-              owner: 'Event Coordinator',
-              location: 'Center Stage Backdrop',
-              category: 'session',
-              notes: 'Sparkler candles, family toast, and photographer spotlight.',
-            },
-            {
-              id: 'sch-4',
-              startTime: '20:00',
-              endTime: '21:15',
-              title: 'Buffet Dinner & Live Acoustic Set',
-              owner: 'Catering Captain',
-              location: 'Dining Deck',
-              category: 'food',
-              notes: 'Live counters open with acoustic playlist.',
-            },
-            {
-              id: 'sch-5',
-              startTime: '21:15',
-              endTime: '22:15',
-              title: 'Music, Dance Floor & Return Favors',
-              owner: 'Host',
-              location: 'Main Terrace',
-              category: 'wrapup',
-              notes: 'Upbeat playlist and return gift handover at exit.',
-            },
-          ];
+        : archetype === 'wedding'
+          ? [
+              {
+                id: 'sch-1',
+                startTime: '17:00',
+                endTime: '17:45',
+                title: 'Guest Arrival, Seating & Welcome Beverages',
+                owner: 'Hospitality Coordinator',
+                location: 'Main Entrance Lawn',
+                category: 'registration',
+                notes: 'Family greeting, seating guidance, and welcome drinks.',
+              },
+              {
+                id: 'sch-2',
+                startTime: '17:30',
+                endTime: '18:30',
+                title: 'Main Ceremony & Vows / Rituals',
+                owner: 'Ceremony Officiant & Planner',
+                location: 'Ceremony Stage',
+                category: 'session',
+                notes: 'Processional, rituals, and family blessings.',
+              },
+              {
+                id: 'sch-3',
+                startTime: '18:30',
+                endTime: '19:15',
+                title: 'Couple Portraits, Family Photos & Toasts',
+                owner: 'Lead Photographer',
+                location: 'Stage Backdrop',
+                category: 'activity',
+                notes: 'Structured family group photo sequence and speeches.',
+              },
+              {
+                id: 'sch-4',
+                startTime: '19:15',
+                endTime: '20:45',
+                title: 'Reception Dinner & Live Music',
+                owner: 'Catering Captain',
+                location: 'Banquet Dining Hall',
+                category: 'food',
+                notes: 'Staggered buffet counters with table service for elders.',
+              },
+              {
+                id: 'sch-5',
+                startTime: '20:45',
+                endTime: '21:30',
+                title: 'Farewell Send-Off & Gift Handover',
+                owner: 'Event Coordinator',
+                location: 'Main Exit Arch',
+                category: 'wrapup',
+                notes: 'Thank-you favors and vendor wrap-up.',
+              },
+            ]
+          : archetype === 'corporate'
+            ? [
+                {
+                  id: 'sch-1',
+                  startTime: '09:00',
+                  endTime: '09:45',
+                  title: 'Badge Check-In & Executive Coffee',
+                  owner: 'Workplace Ops Lead',
+                  location: 'Atrium Lobby',
+                  category: 'registration',
+                  notes: 'Lanyard pickup, agenda packets, and coffee bar.',
+                },
+                {
+                  id: 'sch-2',
+                  startTime: '09:30',
+                  endTime: '11:00',
+                  title: 'Leadership Keynote & Roadmap Review',
+                  owner: 'Executive Sponsor',
+                  location: 'Main Conference Hall',
+                  category: 'session',
+                  notes: 'Quarterly goals, product milestones, and townhall Q&A.',
+                },
+                {
+                  id: 'sch-3',
+                  startTime: '11:00',
+                  endTime: '12:30',
+                  title: 'Cross-Functional Breakout Workshops',
+                  owner: 'Department Leads',
+                  location: 'Breakout Suites A–C',
+                  category: 'activity',
+                  notes: 'Focused working sessions with shared action tracker.',
+                },
+                {
+                  id: 'sch-4',
+                  startTime: '12:30',
+                  endTime: '13:30',
+                  title: 'Networking Lunch',
+                  owner: 'Hospitality Lead',
+                  location: 'Executive Dining Terrace',
+                  category: 'food',
+                  notes: 'Seated buffet lunch with dietary signage.',
+                },
+                {
+                  id: 'sch-5',
+                  startTime: '13:30',
+                  endTime: '15:30',
+                  title: 'Readouts, Alignment & Next-Quarter Commitments',
+                  owner: 'Program Manager',
+                  location: 'Main Conference Hall',
+                  category: 'wrapup',
+                  notes: 'Team readouts, executive closing remarks, and feedback survey.',
+                },
+              ]
+            : archetype === 'birthday'
+              ? [
+                  {
+                    id: 'sch-1',
+                    startTime: '18:00',
+                    endTime: '18:45',
+                    title: 'Guest Arrival, Welcome Drinks & Photo Booth',
+                    owner: 'Host & Welcome Crew',
+                    location: 'Terrace Entrance',
+                    category: 'registration',
+                    notes: 'Mocktails served on arrival with Polaroid guestbook.',
+                  },
+                  {
+                    id: 'sch-2',
+                    startTime: '18:30',
+                    endTime: '19:30',
+                    title: 'Icebreaker Games & Trivia Round',
+                    owner: 'Emcee / Party Host',
+                    location: 'Main Lounge Area',
+                    category: 'activity',
+                    notes: 'Interactive team games and trivia prizes.',
+                  },
+                  {
+                    id: 'sch-3',
+                    startTime: '19:30',
+                    endTime: '20:00',
+                    title: 'Cake Cutting, Toasts & Group Photos',
+                    owner: 'Event Coordinator',
+                    location: 'Center Stage Backdrop',
+                    category: 'session',
+                    notes: 'Sparkler candles, family toast, and photographer spotlight.',
+                  },
+                  {
+                    id: 'sch-4',
+                    startTime: '20:00',
+                    endTime: '21:15',
+                    title: 'Buffet Dinner & Live Acoustic Set',
+                    owner: 'Catering Captain',
+                    location: 'Dining Deck',
+                    category: 'food',
+                    notes: 'Live counters open with acoustic playlist.',
+                  },
+                  {
+                    id: 'sch-5',
+                    startTime: '21:15',
+                    endTime: '22:15',
+                    title: 'Music, Dance Floor & Return Favors',
+                    owner: 'Host',
+                    location: 'Main Terrace',
+                    category: 'wrapup',
+                    notes: 'Upbeat playlist and return gift handover at exit.',
+                  },
+                ]
+              : [
+                  {
+                    id: 'sch-1',
+                    startTime: '10:00',
+                    endTime: '10:45',
+                    title: `Guest Check-In & Welcome (${input.eventType})`,
+                    owner: 'Registration Lead',
+                    location: 'Main Entrance',
+                    category: 'registration',
+                    notes: 'Attendance check-in and event schedule handout.',
+                  },
+                  {
+                    id: 'sch-2',
+                    startTime: '10:30',
+                    endTime: '11:45',
+                    title: `Opening Address & Featured ${input.eventType} Program`,
+                    owner: 'Event Director',
+                    location: 'Main Hall',
+                    category: 'session',
+                    notes: 'Primary program presentation and guest remarks.',
+                  },
+                  {
+                    id: 'sch-3',
+                    startTime: '11:45',
+                    endTime: '13:00',
+                    title: 'Interactive Showcase & Group Activity',
+                    owner: 'Program Coordinator',
+                    location: 'Activity Zone',
+                    category: 'activity',
+                    notes: 'Participatory session tailored to attendees.',
+                  },
+                  {
+                    id: 'sch-4',
+                    startTime: '13:00',
+                    endTime: '14:00',
+                    title: 'Community Refreshments & Networking',
+                    owner: 'Hospitality Lead',
+                    location: 'Dining Area',
+                    category: 'food',
+                    notes: 'Refreshment stations and open networking.',
+                  },
+                  {
+                    id: 'sch-5',
+                    startTime: '14:00',
+                    endTime: '15:00',
+                    title: 'Closing Remarks, Highlights & Wrap-Up',
+                    owner: 'Event Host',
+                    location: 'Main Hall',
+                    category: 'wrapup',
+                    notes: 'Acknowledgments, group photo, and feedback QR.',
+                  },
+                ];
 
-  // Draft v1 omits critical safety/AV/weather checklist safeguards
+  // If user specified a compact duration (e.g., "2-hour wedding"), scale durations proportionally while preserving the v1 overlap for audit testing
+  if (targetHours && targetHours <= 4) {
+    const startMin = archetype === 'birthday' || archetype === 'wedding' ? 18 * 60 : 10 * 60;
+    const blockDuration = Math.max(15, Math.floor((targetHours * 60) / base.length));
+    return base.map((item, idx) => {
+      const s = idx === 1 ? startMin + Math.max(10, blockDuration - 10) : startMin + idx * blockDuration;
+      const e = s + blockDuration;
+      return {
+        ...item,
+        startTime: toHHMM(s),
+        endTime: toHHMM(e),
+      };
+    });
+  }
+
+  return base;
+}
+
+/**
+ * Generates a realistic Workhorse Draft v1 that mirrors real-world first-draft AI pitfalls
+ * (slight budget overrun, a real schedule overlap, missing contingency & venue/scale blind spots)
+ * so Devil's Advocate catches concrete flaws and forces a genuine Workhorse v2 rework.
+ */
+export function generateDemoDraftV1(input: EventInput): PlanDraft {
+  const archetype = getArchetype(input.eventType);
+  const hints = parseNotesHints(input.notes);
+
+  const budgetV1 = buildArchetypeBudgetV1(archetype, input, hints.dietaryNote);
+  const scheduleV1 = buildArchetypeScheduleV1(archetype, input, hints.targetHours);
+
   const checklistV1: ChecklistItem[] = [
     {
       id: 'chk-1',
@@ -389,7 +739,9 @@ export function generateDemoDraftV1(input: EventInput): PlanDraft {
     },
     {
       id: 'chk-2',
-      task: 'Finalize catering menu, dietary options, and serving headcount',
+      task: hints.dietaryNote
+        ? `Finalize catering (${hints.dietaryNote}) and serving headcount for ${input.guestCount} guests`
+        : `Finalize catering menu, dietary options, and serving headcount for ${input.guestCount} guests`,
       phase: 'Pre-Event',
       owner: 'Hospitality Lead',
       priority: 'high',
@@ -445,130 +797,149 @@ export function generateDemoDraftV1(input: EventInput): PlanDraft {
 
 /**
  * Workhorse Revision v2: Deterministically fixes 100% of Devil's Advocate rejection tickets:
- * - Cuts overspend back to exactly 100% of cap AND inserts a 10% Contingency Reserve
- * - Adds a pre-event Setup & AV Soundcheck block
- * - Eliminates every schedule overlap with 10-15 min transition buffers
- * - Adds all missing critical checklist safeguards (AV/power, weather backup, crowd permits, first-aid)
+ * - Cuts overspend back to exact 100% of cap AND inserts a 10% Contingency Reserve
+ * - Adds a pre-event Setup & AV Soundcheck block without wrapping past midnight
+ * - Eliminates every schedule overlap with 10-min transition buffers (or 5-min for compact events)
+ * - Adds all missing critical checklist safeguards (AV/power, weather backup, crowd permits, first-aid, tight-cap mitigation)
  */
 export function generateDemoVerifiedV2(input: EventInput, draftV1: PlanDraft): PlanDraft {
   const cap = input.budget;
-  const contingencyAmt = Math.round((cap * 0.1) / 100) * 100;
-  const operatingCap = cap - contingencyAmt;
+  const hints = parseNotesHints(input.notes);
+  const perGuestCap = cap / Math.max(1, input.guestCount);
 
-  // Scale non-contingency items cleanly into operatingCap while protecting essential food/venue
-  const v1Total = draftV1.budget.reduce((s, b) => s + b.allocated, 0);
-  const scale = operatingCap / Math.max(1, v1Total);
-
-  let allocatedSoFar = 0;
-  const trimmedBudget: BudgetItem[] = draftV1.budget.map((item) => {
-    // Trim non-essentials slightly more than essentials
-    const factor = item.isEssential ? scale * 1.04 : scale * 0.9;
-    const adjusted = Math.max(500, Math.round((item.allocated * factor) / 100) * 100);
-    allocatedSoFar += adjusted;
-    return {
+  // Build budget with 10% Contingency Reserve, then run exact-cap rebalancer
+  const hasContingency = draftV1.budget.some((b) =>
+    /contingency|buffer|emergency|reserve/i.test(b.category)
+  );
+  const rawBudgetV2: BudgetItem[] = [
+    ...draftV1.budget.map((item) => ({
       ...item,
-      allocated: adjusted,
+      allocated: item.isEssential ? item.allocated : Math.round(item.allocated * 0.85),
       rationale: item.isEssential
         ? item.rationale
         : `${item.rationale} (Right-sized in v2 to fit cap & fund contingency.)`,
-    };
-  });
-
-  // Normalize exact rounding delta into the largest non-essential or last item so sum === cap
-  const delta = operatingCap - allocatedSoFar;
-  if (delta !== 0 && trimmedBudget.length > 0) {
-    const targetIdx =
-      trimmedBudget.findIndex((b) => !b.isEssential) >= 0
-        ? trimmedBudget.findIndex((b) => !b.isEssential)
-        : trimmedBudget.length - 1;
-    trimmedBudget[targetIdx] = {
-      ...trimmedBudget[targetIdx],
-      allocated: Math.max(500, trimmedBudget[targetIdx].allocated + delta),
-    };
-  }
-
-  const budgetV2: BudgetItem[] = [
-    ...trimmedBudget,
-    {
-      id: 'bud-contingency',
-      category: 'Contingency Reserve (10%)',
-      allocated: contingencyAmt,
-      rationale:
-        'Added per Devil’s Advocate audit: emergency buffer for vendor overages, extra guests, or backup AV.',
-      isEssential: true,
-    },
+    })),
+    ...(hasContingency
+      ? []
+      : [
+          {
+            id: 'bud-contingency',
+            category: 'Contingency Reserve (10%)',
+            allocated: Math.round(cap * 0.1),
+            rationale:
+              'Added per Devil’s Advocate audit: emergency buffer for vendor overages, extra guests, or backup AV.',
+            isEssential: true,
+          },
+        ]),
   ];
 
-  // Fix schedule: insert 45-min Setup & AV Soundcheck before first block, and eliminate all overlaps with 10-min buffer
-  const firstStartParts = draftV1.schedule[0]?.startTime.split(':').map(Number) ?? [9, 0];
-  const firstStartMin = firstStartParts[0] * 60 + firstStartParts[1];
-  const setupStartMin = Math.max(360, firstStartMin - 45);
-  const toHHMM = (mins: number) =>
-    `${String(Math.floor(mins / 60) % 24).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+  const budgetV2 = rebalanceBudgetToCap(rawBudgetV2, cap);
 
-  const setupBlock: ScheduleItem = {
-    id: 'sch-setup',
-    startTime: toHHMM(setupStartMin),
-    endTime: toHHMM(firstStartMin),
-    title: 'Venue Setup, AV Soundcheck & Vendor Load-In',
-    owner: 'Production & AV Lead',
-    location: 'Main Venue',
-    category: 'setup',
-    notes: 'Added per Devil’s Advocate: mic test, projector/Wi-Fi check, signage & catering readiness.',
-  };
+  // Fix schedule: insert Setup & AV Soundcheck block and eliminate all overlaps without ever exceeding 23:55
+  const sortedV1 = [...draftV1.schedule].sort((a, b) => {
+    const [ah, am] = a.startTime.split(':').map(Number);
+    const [bh, bm] = b.startTime.split(':').map(Number);
+    return ah * 60 + am - (bh * 60 + bm);
+  });
 
-  const fixedSchedule: ScheduleItem[] = [setupBlock];
-  let cursorEnd = firstStartMin;
+  const bufferMin = hints.targetHours && hints.targetHours <= 3 ? 5 : 10;
+  const setupDuration = hints.targetHours && hints.targetHours <= 3 ? 30 : 45;
+  const maxDayEnd = 23 * 60 + 50;
 
-  for (const item of draftV1.schedule) {
+  const durations = sortedV1.map((item) => {
     const [sh, sm] = item.startTime.split(':').map(Number);
     const [eh, em] = item.endTime.split(':').map(Number);
-    const origStart = sh * 60 + sm;
-    const origEnd = eh * 60 + em;
-    const duration = Math.max(20, origEnd - origStart);
+    return Math.max(15, eh * 60 + em - (sh * 60 + sm));
+  });
 
-    // Ensure zero overlap and a 10-min transition buffer after previous non-setup session
-    const minAllowedStart =
-      fixedSchedule.length === 1 ? firstStartMin : cursorEnd + 10;
-    const newStart = Math.max(origStart, minAllowedStart);
-    const newEnd = newStart + duration;
+  const totalNeeded =
+    setupDuration +
+    durations.reduce((s, d) => s + d, 0) +
+    Math.max(0, sortedV1.length - 1) * bufferMin;
+
+  const firstParts = sortedV1[0]?.startTime.split(':').map(Number) ?? [9, 0];
+  let firstStartMin = firstParts[0] * 60 + firstParts[1];
+  if (firstStartMin + totalNeeded - setupDuration > maxDayEnd) {
+    firstStartMin = Math.max(360, maxDayEnd - (totalNeeded - setupDuration));
+  }
+  const setupStartMin = Math.max(300, firstStartMin - setupDuration);
+
+  const hasSetupAlready = sortedV1.some(
+    (s) => s.category === 'setup' || /setup|soundcheck|av check|rehearsal/i.test(s.title)
+  );
+
+  const fixedSchedule: ScheduleItem[] = [];
+  let cursorEnd = firstStartMin;
+
+  if (!hasSetupAlready) {
+    fixedSchedule.push({
+      id: 'sch-setup',
+      startTime: toHHMM(setupStartMin),
+      endTime: toHHMM(firstStartMin),
+      title: 'Venue Setup, AV Soundcheck & Vendor Load-In',
+      owner: 'Production & AV Lead',
+      location: 'Main Venue',
+      category: 'setup',
+      notes:
+        'Added per Devil’s Advocate: mic test, projector/Wi-Fi check, signage & catering readiness.',
+    });
+  }
+
+  for (let i = 0; i < sortedV1.length; i++) {
+    const item = sortedV1[i];
+    const [sh, sm] = item.startTime.split(':').map(Number);
+    const origStart = sh * 60 + sm;
+    const duration = durations[i];
+
+    const isFirstAfterSetup = fixedSchedule.length === 0 || (fixedSchedule.length === 1 && !hasSetupAlready);
+    const minAllowedStart = isFirstAfterSetup ? firstStartMin : cursorEnd + bufferMin;
+    const newStart = Math.min(maxDayEnd - 15, Math.max(origStart, minAllowedStart));
+    const newEnd = Math.min(maxDayEnd, newStart + duration);
 
     fixedSchedule.push({
       ...item,
       startTime: toHHMM(newStart),
-      endTime: toHHMM(newEnd),
+      endTime: toHHMM(Math.max(newStart + 10, newEnd)),
       notes:
         newStart !== origStart
-          ? `${item.notes} (Shifted +10 min buffer in v2 to resolve clash.)`
+          ? `${item.notes} (Shifted +${bufferMin}m buffer in v2 to resolve clash.)`
           : item.notes,
     });
-    cursorEnd = newEnd;
+    cursorEnd = Math.max(newStart + 10, newEnd);
   }
 
-  // Add all critical safeguards to checklist
-  const extraChecklist: ChecklistItem[] = [
-    {
-      id: 'chk-av',
-      task: 'Run full AV soundcheck, mic battery test, projector HDMI check & backup Wi-Fi hotspot',
-      phase: 'Day-Before',
-      owner: 'AV & Tech Lead',
-      priority: 'critical',
-      dueOffset: 'T-1 day',
-      completed: false,
-    },
-    {
-      id: 'chk-firstaid',
-      task: 'Stock on-site first-aid kit, drinking water & emergency hospital contact sheet',
-      phase: 'Event-Day',
-      owner: 'Safety Officer',
-      priority: 'critical',
-      dueOffset: 'T-1 hour',
-      completed: false,
-    },
-  ];
+  // Add all critical safeguards to checklist (deduplicated)
+  const existingTasks = new Set(draftV1.checklist.map((c) => c.task.toLowerCase()));
+  const extraChecklist: ChecklistItem[] = [];
+  const pushUnique = (item: ChecklistItem) => {
+    if (!existingTasks.has(item.task.toLowerCase())) {
+      existingTasks.add(item.task.toLowerCase());
+      extraChecklist.push(item);
+    }
+  };
+
+  pushUnique({
+    id: 'chk-av',
+    task: 'Run full AV soundcheck, mic battery test, projector HDMI check & backup Wi-Fi hotspot',
+    phase: 'Day-Before',
+    owner: 'AV & Tech Lead',
+    priority: 'critical',
+    dueOffset: 'T-1 day',
+    completed: false,
+  });
+
+  pushUnique({
+    id: 'chk-firstaid',
+    task: 'Stock on-site first-aid kit, drinking water & emergency hospital contact sheet',
+    phase: 'Event-Day',
+    owner: 'Safety Officer',
+    priority: 'critical',
+    dueOffset: 'T-1 hour',
+    completed: false,
+  });
 
   if (input.guestCount >= 100) {
-    extraChecklist.push({
+    pushUnique({
       id: 'chk-crowd',
       task: `Confirm venue safety permit, fire-exit briefing & crowd-control marshals for ${input.guestCount} guests`,
       phase: 'Pre-Event',
@@ -580,7 +951,7 @@ export function generateDemoVerifiedV2(input: EventInput, draftV1: PlanDraft): P
   }
 
   if (input.venueType === 'outdoor' || input.venueType === 'hybrid') {
-    extraChecklist.push({
+    pushUnique({
       id: 'chk-weather',
       task: `Reserve weather/rain backup canopy tents & waterproof cable covers for ${input.venueType} zone`,
       phase: 'Pre-Event',
@@ -591,7 +962,31 @@ export function generateDemoVerifiedV2(input: EventInput, draftV1: PlanDraft): P
     });
   }
 
-  extraChecklist.push({
+  if (perGuestCap < 80) {
+    pushUnique({
+      id: 'chk-tight-cap',
+      task: `Lock in-kind food/beverage sponsors or BYO water dispenser stations (ultra-tight ${formatINR(Math.floor(perGuestCap))}/guest cap)`,
+      phase: 'Pre-Event',
+      owner: 'Partnerships & Finance Lead',
+      priority: 'critical',
+      dueOffset: 'T-10 days',
+      completed: false,
+    });
+  }
+
+  if (hints.needsLivestream) {
+    pushUnique({
+      id: 'chk-livestream',
+      task: 'Run 15-minute test stream on primary + backup 5G hotspot for live broadcast',
+      phase: 'Day-Before',
+      owner: 'AV & Media Lead',
+      priority: 'high',
+      dueOffset: 'T-1 day',
+      completed: false,
+    });
+  }
+
+  pushUnique({
     id: 'chk-reconcile',
     task: 'Release unused 10% contingency reserve & archive final expense sheet',
     phase: 'Post-Event',
@@ -601,15 +996,11 @@ export function generateDemoVerifiedV2(input: EventInput, draftV1: PlanDraft): P
     completed: false,
   });
 
-  const v2Draft: PlanDraft = {
+  return {
     version: 2,
     summary: `Verified Plan v2 for ${input.eventTitle}: 100% within ${formatINR(cap)} cap (incl. 10% contingency), zero schedule clashes, and full safety/AV coverage.`,
     schedule: fixedSchedule,
     budget: budgetV2,
     checklist: [...draftV1.checklist, ...extraChecklist],
   };
-
-  // Sanity check that our deterministic audit approves v2
-  auditPlan(input, v2Draft);
-  return v2Draft;
 }

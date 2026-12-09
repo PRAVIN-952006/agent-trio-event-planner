@@ -5,28 +5,51 @@
 > **Hackathon**: PromptWars × Syntax Squad (Hack2skill × Google for Developers)  
 > **Problem Statement**: *The Agent Trio (AI Event Planner)*
 
-An interactive, self-correcting multi-agent AI Event Planner where **Mastermind**, **Workhorse**, and **Devil's Advocate** collaborate—with a visible **rejection and rework loop**—to turn an event type, date, ₹ budget, and guest count into a verified **Schedule**, **Budget Split**, and **Checklist**.
+An interactive, self-correcting multi-agent AI Event Planner where **Mastermind**, **Workhorse**, and **Devil's Advocate** collaborate—through a real **rejection and rework loop**—to transform an event type, date, ₹ budget, and guest count into a verified **Schedule**, **Budget Split**, and **Checklist**.
 
 ---
 
-## Why a Single AI Isn't Enough (How The Agent Trio Works)
+## Chosen Vertical
 
-1. **Mastermind** (*Task Decomposition Lead*): Breaks the event brief into 5 constrained, ordered work packages tailored to guest scale, budget cap, and venue format (indoor/outdoor/hybrid).
-2. **Workhorse** (*Execution & Rework Specialist*): Builds **Draft v1** covering the full 24-hour run-of-show, itemized ₹ budget split, and 4-phase checklist.
-3. **Devil's Advocate** (*Adversarial Risk Auditor*): Stress-tests Draft v1 using both **Google Gemini API** and a deterministic rule engine (`src/agents/auditor.ts`) to catch real defects—budget overruns, missing 10% contingency reserve, overlapping schedule intervals, missing AV soundcheck, underfunded per-guest catering, and missing safety/weather permits—and **rejects Draft v1** with exact revision tickets.
-4. **Workhorse (Revision v2)**: Applies 100% of Devil's Advocate's tickets to ship **Verified Plan v2**.
-5. **Devil's Advocate (Final Sign-Off)**: Re-audits v2, verifies zero blocking defects remain, and awards a transparent **Plan Readiness Score (0–100)** with an interactive **Caught & Fixed Diff** comparison.
+**Multi-Agent Event Operations & Budget Governance (College Fests, Workshops, Corporate Offsites, Weddings, Birthday Parties, and Community Drives).**
+
+Single-shot AI planners routinely hallucinate overlapping timings, exceed hard budget caps, forget contingency reserves, or omit venue/crowd-safety permits. This vertical solves that reliability gap with adversarial self-correction before the organizer ever commits to vendors.
 
 ---
 
-## Key Features
+## Approach & Logic
 
-- **1-Click Judge Scenarios**: Instant demos for **College Tech Fest (₹1,50,000 / 300 guests)**, **AI Workshop (₹25,000 / 60 guests)**, and **Birthday Party (₹40,000 / 45 guests)**, plus full custom event briefs.
-- **Google Gemini API (`@google/genai`) + Zero-Setup Instant Demo Mode**: Works immediately in 1 click without requiring an API key, AND supports live `gemini-2.5-flash` structured JSON orchestration via `VITE_GEMINI_API_KEY` or the in-app memory-only **Connect Gemini Key (BYOK)** modal.
-- **Interactive Budget Sliders with Live Devil's Advocate Guardrails**: Drag any category slider past your cap to trigger a real-time **Devil's Advocate Live Warning**—and click **Auto-Rebalance to Cap** to restore a 10%-contingency-protected budget in 1 click.
-- **Interactive Schedule + Google Calendar Sync**: Edit session times with live overlap detection, add any session to **Google Calendar** in 1 click, or export the entire schedule as an RFC 5545 `.ics` file.
-- **Phased Operational Checklist & Plan Exports**: Filter tasks across `Pre-Event`, `Day-Before`, `Event-Day`, and `Post-Event`, add custom tasks, and export the verified plan as **`.ics`**, **Markdown (`.md`)**, **JSON**, or **Print/PDF**.
-- **Built-In Prompt Inspector**: Inspect the exact structured prompts (Role, Context, Constraints, JSON Schema) inside the app or in [`PROMPTS.md`](./PROMPTS.md).
+Instead of trusting a single LLM pass, the application implements a **5-stage adversarial orchestration pipeline** (`src/agents/orchestrator.ts`) combining **Google Gemini API (`@google/genai`)** with a **pure-function deterministic audit engine** (`src/agents/auditor.ts`):
+
+1. **Strict Input & Output Guardrails (`src/lib/validation.ts`)**: All user inputs and external LLM JSON responses are validated with Zod schemas and stripped of HTML tags and control characters.
+2. **Adaptive Domain Modeling (`src/agents/demoEngine.ts`)**: Supports 6 distinct event archetypes (`fest`, `workshop`, `wedding`, `corporate`, `birthday`, `community`) plus natural-language requirement parsing (`2-hour`, `half-day`, `vegetarian/vegan`, `live stream`) and extreme budget-to-guest ratios (e.g., ₹5,000 for 500 guests or ₹1,000 micro-events).
+3. **Deterministic + LLM Hybrid Auditing (`src/agents/auditor.ts`)**: Even if an LLM misses a subtle arithmetic error, the deterministic Devil's Advocate mathematically enforces:
+   - Exact INR cap compliance (`sum(budget) <= cap`)
+   - Mandatory `>= 8–10%` Contingency Reserve
+   - Per-guest catering & ultra-tight feasibility checks (`< ₹80/guest` triggers in-kind sponsor/BYO hydration mitigation)
+   - 24-hour minute-interval overlap detection (`startTime < endTime <= 23:55`, zero midnight wrap bugs)
+   - Mandatory Pre-Event Setup & AV Soundcheck block
+   - Scale- and venue-specific operational safeguards (crowd marshals & permits for `>= 100` guests, weather/rain canopies for `outdoor`/`hybrid`, first-aid & AV checks)
+
+---
+
+## How the Solution Works
+
+1. **Mastermind** (*Task Decomposition Lead*): Breaks the validated event brief into 5 ordered, numerically constrained work packages assigned to Workhorse and Devil's Advocate.
+2. **Workhorse (Draft v1)** (*Execution Specialist*): Generates an initial run-of-show schedule, itemized ₹ budget split, and 4-phase checklist (`Pre-Event`, `Day-Before`, `Event-Day`, `Post-Event`).
+3. **Devil's Advocate (Audit & Rejection)** (*Adversarial Risk Auditor*): Stress-tests Draft v1, flags exact INR overruns, minute-level schedule clashes, feasibility risks, and missing safety items, and **rejects Draft v1** with actionable revision tickets.
+4. **Workhorse (Revision v2)** (*Rework Specialist*): Applies 100% of Devil's Advocate's tickets to produce **Verified Plan v2** (exact cap rebalance + 10% contingency, zero overlaps, setup block, and full operational safeguards).
+5. **Devil's Advocate (Final Sign-Off)** (*Quality Gatekeeper*): Re-audits v2, verifies zero blocking defects remain, awards a transparent **Plan Readiness Score (0–100)**, and renders the **Caught & Fixed Diff** trail.
+6. **Live Post-Plan Guardrails**: Dragging any budget slider past the cap or editing schedule times into a clash triggers an immediate **Devil's Advocate Live Warning** with 1-click **Auto-Rebalance to Cap** or **Restore Verified v2**.
+
+---
+
+## Assumptions Made
+
+- **Currency & Locale**: Budgets are denominated in **Indian Rupees (₹ INR)** with `en-IN` formatting (`₹1,000` to `₹5,00,00,000`) and guest counts from `5` to `50,000`.
+- **Single-Day 24-Hour Schedule**: Schedule blocks operate within a single calendar day (`00:00`–`23:55` local time) to guarantee deterministic RFC 5545 `.ics` and Google Calendar exports without midnight wrap-around ambiguity.
+- **Zero-Secret Client Security**: To avoid exposing API keys in client-side JavaScript bundles, the app runs out-of-the-box in **Instant Demo Mode** and supports live `gemini-2.5-flash` orchestration via a strictly **memory-only BYOK modal** (never written to `localStorage`, cookies, or git).
+- **Contingency Standard**: A `10%` Contingency Reserve (audit floor `8%`) is treated as the baseline financial safety buffer for real-world vendor and AV variance.
 
 ---
 
@@ -34,11 +57,11 @@ An interactive, self-correcting multi-agent AI Event Planner where **Mastermind*
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 19, TypeScript (strict), Vite 6, Tailwind CSS, Lucide Icons |
-| Google Services | Google Gemini API (`@google/genai`), Google Calendar deep links + `.ics`, Google Cloud Run (`Dockerfile` + `nginx.conf` + `cloudbuild.yaml`) |
-| Security & Validation | Zod schema validation + XSS sanitizer, memory-only BYOK key handling, CSP / `X-Frame-Options` / `X-Content-Type-Options` / `Referrer-Policy` headers (`vercel.json` & `nginx.conf`) |
-| Accessibility (WCAG AA) | Semantic HTML5 landmarks, skip-to-content link, `aria-live="polite"` War Room announcements, full keyboard focus rings, ARIA tablist & modal dialogs |
-| Testing | Vitest + React Testing Library + jsdom (15 automated tests across validation, auditor, 3-agent rework loop, calendar export, and UI accessibility) |
+| Frontend | React 19, TypeScript (strict), Vite 6 (dynamic code-splitting for `@google/genai`), Tailwind CSS, Lucide Icons |
+| Google Services | Google Gemini API (`@google/genai`, lazy-loaded), Google Calendar deep links + RFC 5545 `.ics`, Google Cloud Run (`Dockerfile` + `nginx.conf` + `.dockerignore` + `cloudbuild.yaml`) |
+| Security & Validation | Strict Zod input + LLM output schemas, XSS/CRLF ICS/Markdown injection sanitization, secret-redacted error handling, memory-only BYOK, CSP / HSTS / COOP / `X-Frame-Options` / `X-Content-Type-Options` headers |
+| Accessibility (WCAG 2.1 AA) | Semantic HTML5 landmarks, skip-to-content link, `aria-live="polite"` War Room updates, WAI-ARIA arrow-key tabs, focus-trapped Escape-closable modals, `aria-invalid`/`aria-describedby` form errors, ≥ 4.5:1 contrast |
+| Testing | Vitest + React Testing Library + jsdom (**31 automated tests** across validation, LLM schemas, auditor invariants, extreme-ratio/custom-event orchestration, ICS/Markdown injection defense, Gemini JSON parsing, and WCAG UI flows) |
 
 ---
 
@@ -48,13 +71,10 @@ An interactive, self-correcting multi-agent AI Event Planner where **Mastermind*
 # 1. Install dependencies
 npm install
 
-# 2. (Optional) Configure Google Gemini API key — leave blank for Instant Demo Mode
-cp .env.example .env
-
-# 3. Run the development server
+# 2. Run the development server (Instant Demo Mode works with zero setup)
 npm run dev
 
-# 4. Run full verification suite (tests, lint, production build)
+# 3. Run full verification suite (tests, lint, production build)
 npm test
 npm run lint
 npm run build
@@ -64,5 +84,5 @@ npm run build
 
 ## Cloud Deployment (Vercel & Google Cloud Run)
 
-- **Vercel**: Pre-configured via `vercel.json` with SPA routing and strict security headers.
-- **Google Cloud Run**: Pre-configured via multi-stage `Dockerfile`, `nginx.conf` (port `8080`, gzip + CSP headers), and `cloudbuild.yaml`.
+- **Vercel**: Pre-configured via `vercel.json` with SPA routing and strict security headers (CSP, HSTS, COOP, `X-Frame-Options: DENY`).
+- **Google Cloud Run**: Pre-configured via multi-stage `Dockerfile`, `.dockerignore`, `nginx.conf` (port `8080`, `/healthz` readiness probe, gzip, and full security headers across `/` and `/assets/`), and `cloudbuild.yaml`.

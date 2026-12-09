@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import { AGENT_PROMPT_SPECS } from '../agents/prompts';
 
@@ -8,13 +8,42 @@ interface PromptsModalProps {
 }
 
 export function PromptsModal({ isOpen, onClose }: PromptsModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (!isOpen) return;
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    closeBtnRef.current?.focus();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
@@ -25,8 +54,14 @@ export function PromptsModal({ isOpen, onClose }: PromptsModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="prompts-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+      <div
+        ref={dialogRef}
+        className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
@@ -37,15 +72,16 @@ export function PromptsModal({ isOpen, onClose }: PromptsModalProps) {
                 Structured Multi-Agent System Prompts
               </h2>
               <p className="text-xs text-slate-600">
-                Role · Context · Constraints · Strict JSON Output Schema for all 3 agents
+                Role · Context · Constraints · Input → Output Examples · Strict JSON Schema
               </p>
             </div>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="Close prompts inspector"
-            className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-lg p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -71,8 +107,20 @@ export function PromptsModal({ isOpen, onClose }: PromptsModalProps) {
                   <li key={c}>{c}</li>
                 ))}
               </ul>
+              <div className="mt-2.5 rounded-lg border border-slate-200 bg-white p-2.5 text-xs">
+                <p className="font-semibold text-slate-800">
+                  Example Input:{' '}
+                  <span className="font-normal text-slate-700">{spec.exampleInput}</span>
+                </p>
+                <p className="mt-1 font-mono text-[11px] text-indigo-800 break-all">
+                  → {spec.exampleOutput}
+                </p>
+              </div>
               <p className="mt-2 rounded-lg bg-slate-900 px-3 py-2 font-mono text-[11px] text-emerald-300">
                 {spec.outputFormat}
+              </p>
+              <p className="mt-1.5 text-[11px] font-medium text-slate-600">
+                Efficiency: {spec.efficiencyNote}
               </p>
             </article>
           ))}

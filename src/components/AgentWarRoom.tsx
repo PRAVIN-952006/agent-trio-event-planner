@@ -269,7 +269,7 @@ export function AgentWarRoom({ stage, logs, result }: AgentWarRoomProps) {
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}>
                         {label}
                       </span>
-                      <span className="font-mono text-[11px] text-slate-400">
+                      <span className="font-mono text-[11px] text-slate-600">
                         {entry.timestamp}
                       </span>
                     </div>

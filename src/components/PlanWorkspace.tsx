@@ -282,10 +282,24 @@ export function PlanWorkspace({ result }: PlanWorkspaceProps) {
         </div>
       )}
 
-      {/* Accessible Tab Bar */}
+      {/* Accessible Tab Bar (WAI-ARIA Tabs Pattern: ArrowLeft/ArrowRight/Home/End) */}
       <div
         role="tablist"
         aria-label="Verified event plan sections"
+        onKeyDown={(e) => {
+          const currentIdx = tabs.findIndex((t) => t.id === activeTab);
+          if (currentIdx === -1) return;
+          let nextIdx = currentIdx;
+          if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
+          else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = tabs.length - 1;
+          else return;
+          e.preventDefault();
+          const nextTab = tabs[nextIdx];
+          setActiveTab(nextTab.id);
+          document.getElementById(`tab-${nextTab.id}`)?.focus();
+        }}
         className="no-print mt-5 flex flex-wrap gap-2 border-b border-slate-200 pb-3"
       >
         {tabs.map((tab) => {
@@ -296,6 +310,7 @@ export function PlanWorkspace({ result }: PlanWorkspaceProps) {
               id={`tab-${tab.id}`}
               type="button"
               role="tab"
+              tabIndex={selected ? 0 : -1}
               aria-selected={selected}
               aria-controls={`panel-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
@@ -397,7 +412,7 @@ export function PlanWorkspace({ result }: PlanWorkspaceProps) {
                         onChange={(e) => handleTimeChange(item.id, 'startTime', e.target.value)}
                         className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
                       />
-                      <span className="text-xs text-slate-400">to</span>
+                      <span className="text-xs text-slate-600">to</span>
                       <label className="sr-only" htmlFor={`end-${item.id}`}>
                         End time for {item.title}
                       </label>
@@ -547,7 +562,7 @@ export function PlanWorkspace({ result }: PlanWorkspaceProps) {
                     type="range"
                     min={0}
                     max={maxSlider}
-                    step={500}
+                    step={result.input.budget < 5000 ? 50 : 500}
                     value={item.allocated}
                     onChange={(e) => handleBudgetSliderChange(item.id, Number(e.target.value))}
                     className="mt-2.5 h-2 w-full cursor-pointer accent-indigo-600"

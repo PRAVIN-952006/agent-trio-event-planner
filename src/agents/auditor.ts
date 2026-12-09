@@ -2,7 +2,6 @@ import type {
   AuditIssue,
   AuditReport,
   BudgetItem,
-  ChecklistItem,
   EventInput,
   PlanDraft,
   ScheduleItem,
@@ -25,8 +24,9 @@ export function detectScheduleClashes(schedule: ScheduleItem[]): ScheduleClash[]
       start: parseTimeToMinutes(item.startTime),
       end: parseTimeToMinutes(item.endTime),
     }))
-    .filter((entry): entry is { item: ScheduleItem; start: number; end: number } =>
-      entry.start !== null && entry.end !== null
+    .filter(
+      (entry): entry is { item: ScheduleItem; start: number; end: number } =>
+        entry.start !== null && entry.end !== null && entry.end > entry.start
     )
     .sort((a, b) => a.start - b.start);
 
@@ -47,7 +47,7 @@ export function detectScheduleClashes(schedule: ScheduleItem[]): ScheduleClash[]
 
 /**
  * Pure-function deterministic Devil's Advocate auditor.
- * Evaluates financial, temporal, safety, and operational invariants on any PlanDraft
+ * Evaluates financial, temporal, feasibility, safety, and operational invariants on any PlanDraft
  * (or live user-edited schedule/budget/checklist).
  */
 export function auditPlan(
@@ -55,9 +55,13 @@ export function auditPlan(
   plan: Pick<PlanDraft, 'schedule' | 'budget' | 'checklist'>
 ): AuditReport {
   const issues: AuditIssue[] = [];
+  const perGuestCap = input.budget / Math.max(1, input.guestCount);
 
   // 1. Budget Overrun Check
-  const totalBudgetAllocated = plan.budget.reduce((sum, item) => sum + Math.max(0, item.allocated), 0);
+  const totalBudgetAllocated = plan.budget.reduce(
+    (sum, item) => sum + Math.max(0, item.allocated),
+    0
+  );
   const budgetDelta = totalBudgetAllocated - input.budget;
 
   if (budgetDelta > 0) {
@@ -77,7 +81,7 @@ export function auditPlan(
   const contingencyItem = plan.budget.find((item) =>
     /contingency|buffer|emergency|reserve/i.test(item.category)
   );
-  const minContingency = Math.round(input.budget * 0.08);
+  const minContingency = Math.floor(input.budget * 0.08);
   if (!contingencyItem || contingencyItem.allocated < minContingency) {
     const currentAmt = contingencyItem?.allocated ?? 0;
     issues.push({
@@ -91,22 +95,43 @@ export function auditPlan(
     });
   }
 
-  // 3. Per-Guest Food & Refreshments Check
+  // 3. Per-Guest Food & Feasibility Check
   const cateringItem = plan.budget.find((item) =>
-    /food|catering|refreshment|snack|lunch|dinner|beverage/i.test(item.category)
+    /food|catering|refreshment|snack|lunch|dinner|beverage|hydration/i.test(item.category)
   );
-  const minPerGuest = input.budget / input.guestCount >= 400 ? 120 : 60;
-  if (cateringItem && cateringItem.allocated / input.guestCount < minPerGuest) {
-    const actualPerGuest = Math.round(cateringItem.allocated / input.guestCount);
-    issues.push({
-      id: 'audit-catering-ratio',
-      severity: 'high',
-      category: 'budget',
-      title: `Underfunded Catering (${formatINR(actualPerGuest)}/guest)`,
-      description: `For ${input.guestCount} guests, ${formatINR(cateringItem.allocated)} yields only ${formatINR(actualPerGuest)} per person, risking food shortages.`,
-      fixInstruction: `Increase catering allocation to at least ${formatINR(minPerGuest * input.guestCount)} (${formatINR(minPerGuest)}/guest) by trimming lower-priority items.`,
-      resolved: false,
-    });
+  const checklistText = plan.checklist.map((c) => c.task.toLowerCase()).join(' ');
+
+  if (perGuestCap < 80) {
+    // Extreme budget-to-guest ratio (e.g., ₹5,000 for 500 guests = ₹10/guest)
+    const hasLowCostMitigation = /sponsor|potluck|byo|water dispenser|in-kind|zero-cost/.test(
+      checklistText
+    );
+    if (!hasLowCostMitigation) {
+      issues.push({
+        id: 'audit-feasibility-tight-cap',
+        severity: 'high',
+        category: 'logistics',
+        title: `Ultra-Tight Per-Guest Cap (${formatINR(Math.floor(perGuestCap))}/guest)`,
+        description: `With ${formatINR(input.budget)} across ${input.guestCount} guests (${formatINR(Math.floor(perGuestCap))}/person), standard paid catering is financially infeasible.`,
+        fixInstruction:
+          'Switch to hydration-only/potluck or secure in-kind food sponsors, and add a sponsor/zero-cost refreshment task to the checklist.',
+        resolved: false,
+      });
+    }
+  } else if (cateringItem) {
+    const minPerGuest = perGuestCap >= 400 ? 120 : Math.max(25, Math.floor(perGuestCap * 0.22));
+    if (cateringItem.allocated / input.guestCount < minPerGuest) {
+      const actualPerGuest = Math.round(cateringItem.allocated / input.guestCount);
+      issues.push({
+        id: 'audit-catering-ratio',
+        severity: 'high',
+        category: 'budget',
+        title: `Underfunded Catering (${formatINR(actualPerGuest)}/guest)`,
+        description: `For ${input.guestCount} guests, ${formatINR(cateringItem.allocated)} yields only ${formatINR(actualPerGuest)} per person, risking food shortages.`,
+        fixInstruction: `Increase catering allocation to at least ${formatINR(minPerGuest * input.guestCount)} (${formatINR(minPerGuest)}/guest) by trimming lower-priority items.`,
+        resolved: false,
+      });
+    }
   }
 
   // 4. Schedule Time Clash & Invalid Interval Check
@@ -120,7 +145,7 @@ export function auditPlan(
         category: 'schedule',
         title: `Invalid Time Window in "${item.title}"`,
         description: `Session "${item.title}" has start (${item.startTime}) >= end (${item.endTime}).`,
-        fixInstruction: `Adjust "${item.title}" so end time is strictly after start time.`,
+        fixInstruction: `Adjust "${item.title}" so end time is strictly after start time within the same day (00:00–23:59).`,
         resolved: false,
       });
     }
@@ -149,21 +174,26 @@ export function auditPlan(
       severity: 'high',
       category: 'schedule',
       title: 'No Pre-Event Setup & AV Soundcheck Block',
-      description: 'The schedule jumps straight into guest arrival with zero dedicated vendor load-in or AV test window.',
-      fixInstruction: 'Add a 45-minute Setup & AV Soundcheck block before doors open.',
+      description:
+        'The schedule jumps straight into guest arrival with zero dedicated vendor load-in or AV test window.',
+      fixInstruction: 'Add a Setup & AV Soundcheck block before doors open.',
       resolved: false,
     });
   }
 
   // 6. Critical Operational Checklist Coverage
-  const checklistText = plan.checklist.map((c) => c.task.toLowerCase()).join(' ');
   const missingCriticalItems: string[] = [];
 
   if (!/av|audio|mic|projector|soundcheck|power|wi-?fi/.test(checklistText)) {
     missingCriticalItems.push('AV, microphone & backup power/Wi-Fi check');
   }
-  if (input.guestCount >= 100 && !/security|crowd|permit|fire|marshal|emergency/.test(checklistText)) {
-    missingCriticalItems.push(`crowd-control marshals & venue safety permit for ${input.guestCount} guests`);
+  if (
+    input.guestCount >= 100 &&
+    !/security|crowd|permit|fire|marshal|emergency/.test(checklistText)
+  ) {
+    missingCriticalItems.push(
+      `crowd-control marshals & venue safety permit for ${input.guestCount} guests`
+    );
   }
   if (
     (input.venueType === 'outdoor' || input.venueType === 'hybrid') &&
@@ -194,10 +224,9 @@ export function auditPlan(
     else if (issue.severity === 'high') score -= 12;
     else score -= 6;
   }
-  // Small bonus calibration so a clean, comprehensive plan scores 96–98 (realistic, not artificially 100 unless full)
   if (issues.length === 0) {
     const hasAllPhases =
-      new Set(plan.checklist.map((c) => c.phase)).size >= 4 && plan.schedule.length >= 6;
+      new Set(plan.checklist.map((c) => c.phase)).size >= 4 && plan.schedule.length >= 5;
     score = hasAllPhases ? 98 : 94;
   }
   const readinessScore = Math.max(15, Math.min(100, score));
@@ -216,51 +245,72 @@ export function auditPlan(
 }
 
 /**
- * Rebalances a user-edited budget array proportionally back to the exact budget cap
- * while protecting any Contingency Reserve at a minimum of 10% of the cap.
+ * Rebalances any budget array cleanly back to the exact budget cap
+ * while protecting any Contingency Reserve between 10% and 20% of the cap.
+ * Guarantees sum(allocated) === cap for all valid budgets (including small caps like ₹1,000).
  */
 export function rebalanceBudgetToCap(budget: BudgetItem[], cap: number): BudgetItem[] {
-  const total = budget.reduce((sum, item) => sum + Math.max(0, item.allocated), 0);
-  if (total <= 0) return budget;
+  if (budget.length === 0 || cap <= 0) return budget;
+
+  const step = cap < 5000 ? 50 : 100;
+  const roundToStep = (val: number) => Math.round(val / step) * step;
 
   const contingencyIdx = budget.findIndex((item) =>
     /contingency|buffer|emergency|reserve/i.test(item.category)
   );
+
+  const minContingency = Math.max(Math.ceil(cap * 0.1), roundToStep(cap * 0.1));
+  const maxContingency = Math.max(minContingency, Math.floor(cap * 0.2));
   const protectedContingency =
     contingencyIdx >= 0
-      ? Math.max(budget[contingencyIdx].allocated, Math.round((cap * 0.1) / 100) * 100)
+      ? Math.min(maxContingency, Math.max(minContingency, budget[contingencyIdx].allocated))
       : 0;
+
   const remainingCap = Math.max(0, cap - protectedContingency);
-  const nonContingencyTotal = budget.reduce(
-    (sum, item, idx) => (idx === contingencyIdx ? sum : sum + Math.max(0, item.allocated)),
+  const nonContingencyIndices = budget
+    .map((_, idx) => idx)
+    .filter((idx) => idx !== contingencyIdx);
+
+  if (nonContingencyIndices.length === 0) {
+    return budget.map((item, idx) =>
+      idx === contingencyIdx ? { ...item, allocated: cap } : item
+    );
+  }
+
+  const nonContingencyTotal = nonContingencyIndices.reduce(
+    (sum, idx) => sum + Math.max(0, budget[idx].allocated),
     0
   );
 
-  if (nonContingencyTotal <= 0) return budget;
+  const result = budget.map((item) => ({ ...item }));
+  if (contingencyIdx >= 0) {
+    result[contingencyIdx].allocated = protectedContingency;
+  }
 
-  const ratio = remainingCap / nonContingencyTotal;
   let running = 0;
-  const lastNonContingencyIdx =
-    contingencyIdx === budget.length - 1 ? budget.length - 2 : budget.length - 1;
-
-  return budget.map((item, idx) => {
-    if (idx === contingencyIdx) {
-      return { ...item, allocated: protectedContingency };
+  for (let i = 0; i < nonContingencyIndices.length; i++) {
+    const idx = nonContingencyIndices[i];
+    const isLast = i === nonContingencyIndices.length - 1;
+    if (isLast) {
+      result[idx].allocated = Math.max(0, remainingCap - running);
+    } else {
+      const share =
+        nonContingencyTotal > 0
+          ? (Math.max(0, budget[idx].allocated) / nonContingencyTotal) * remainingCap
+          : remainingCap / nonContingencyIndices.length;
+      const scaled = Math.min(remainingCap - running, Math.max(0, roundToStep(share)));
+      result[idx].allocated = scaled;
+      running += scaled;
     }
-    if (idx === lastNonContingencyIdx) {
-      return { ...item, allocated: Math.max(0, remainingCap - running) };
-    }
-    const scaled = Math.round((item.allocated * ratio) / 100) * 100;
-    running += scaled;
-    return { ...item, allocated: Math.max(0, scaled) };
-  });
-}
+  }
 
-export function mergeChecklistAdditions(
-  base: ChecklistItem[],
-  additions: ChecklistItem[]
-): ChecklistItem[] {
-  const existing = new Set(base.map((c) => c.task.toLowerCase()));
-  const unique = additions.filter((a) => !existing.has(a.task.toLowerCase()));
-  return [...base, ...unique];
+  // Final exact-cap guard in case rounding pushed total off by a few rupees
+  const finalTotal = result.reduce((sum, item) => sum + item.allocated, 0);
+  const diff = cap - finalTotal;
+  if (diff !== 0) {
+    const adjustIdx = nonContingencyIndices[nonContingencyIndices.length - 1];
+    result[adjustIdx].allocated = Math.max(0, result[adjustIdx].allocated + diff);
+  }
+
+  return result;
 }

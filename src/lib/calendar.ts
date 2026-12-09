@@ -29,12 +29,21 @@ export function createGoogleCalendarUrl(
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-function escapeIcsText(value: string): string {
+/**
+ * Escapes RFC 5545 text values and neutralizes CRLF property-injection attacks.
+ */
+export function escapeIcsText(value: string): string {
   return value
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '')
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
     .replace(/\n/g, '\\n');
+}
+
+function sanitizeUidPart(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
 /**
@@ -58,9 +67,10 @@ export function generateICS(input: EventInput, schedule: ScheduleItem[]): string
   for (const item of sorted) {
     const dtStart = toGoogleCalendarTimestamp(input.eventDate, item.startTime);
     const dtEnd = toGoogleCalendarTimestamp(input.eventDate, item.endTime);
+    const uid = `${sanitizeUidPart(item.id) || 'evt'}-${sanitizeUidPart(input.eventDate)}@agent-trio-planner`;
     lines.push(
       'BEGIN:VEVENT',
-      `UID:${item.id}-${input.eventDate}@agent-trio-planner`,
+      `UID:${uid}`,
       `DTSTAMP:${nowStamp}`,
       `DTSTART:${dtStart}`,
       `DTEND:${dtEnd}`,

@@ -11,11 +11,12 @@ import { PlanWorkspace } from './components/PlanWorkspace';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { PromptsModal } from './components/PromptsModal';
 
-const ENV_API_KEY = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() || '';
-const ENV_MODEL = (import.meta.env.VITE_GEMINI_MODEL as string | undefined)?.trim() || 'gemini-2.5-flash';
+const GEMINI_MODEL =
+  (import.meta.env.VITE_GEMINI_MODEL as string | undefined)?.trim() || 'gemini-2.5-flash';
 
 export function App() {
-  const [apiKey, setApiKey] = useState<string>(ENV_API_KEY);
+  // Security-first: API key is strictly memory-only BYOK (never bundled into client JS or persisted to storage)
+  const [apiKey, setApiKey] = useState<string>('');
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [isPromptsModalOpen, setIsPromptsModalOpen] = useState(false);
 
@@ -36,7 +37,7 @@ export function App() {
       try {
         const trioResult = await runAgentTrio(
           input,
-          { apiKey, model: ENV_MODEL, stepDelayMs },
+          { apiKey, model: GEMINI_MODEL, stepDelayMs },
           {
             onStageChange: (nextStage, logEntry) => {
               setStage(nextStage);
@@ -81,10 +82,10 @@ export function App() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8"
+          className="mx-auto max-w-7xl space-y-6 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
         >
           {/* Concise Hero Banner */}
-          <section className="rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 text-white shadow-sm">
+          <section className="no-print rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 text-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="max-w-2xl">
                 <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
@@ -101,7 +102,7 @@ export function App() {
               </div>
               <div className="flex flex-wrap gap-2 text-xs">
                 <span className="rounded-lg bg-white/10 px-3 py-1.5 font-semibold text-indigo-100">
-                  Google Gemini API (`@google/genai`)
+                  Google Gemini API (@google/genai)
                 </span>
                 <span className="rounded-lg bg-white/10 px-3 py-1.5 font-semibold text-emerald-200">
                   Google Calendar + .ics Sync
@@ -136,7 +137,7 @@ export function App() {
           {result && <PlanWorkspace key={result.generatedAt} result={result} />}
         </main>
 
-        <footer className="mt-10 border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-500">
+        <footer className="mt-10 border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-600">
           <p>
             Built for <strong>PromptWars × Syntax Squad</strong> (Hack2skill × Google for
             Developers) · Powered by Google Gemini API & Deterministic Audit Guardrails.

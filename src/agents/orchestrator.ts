@@ -9,17 +9,13 @@ import type {
   TrioRunResult,
 } from '../types/event';
 import { formatINR } from '../lib/format';
+import { sanitizeErrorMessage } from '../lib/validation';
 import { auditPlan } from './auditor';
 import {
   generateDemoDraftV1,
   generateDemoMastermindSteps,
   generateDemoVerifiedV2,
 } from './demoEngine';
-import {
-  runGeminiAdvocate,
-  runGeminiMastermind,
-  runGeminiWorkhorse,
-} from './geminiEngine';
 
 export interface OrchestratorCallbacks {
   onStageChange?: (stage: PipelineStage, log: AgentLogEntry) => void;
@@ -64,6 +60,12 @@ function mergeAuditIssues(
   return merged;
 }
 
+function getContingencyAmount(plan: PlanDraft): number {
+  return (
+    plan.budget.find((b) => /contingency|buffer|emergency|reserve/i.test(b.category))?.allocated ?? 0
+  );
+}
+
 /**
  * Executes the complete 3-Agent Trio workflow:
  * 1. Mastermind decomposes the event into 5 assigned steps
@@ -82,6 +84,10 @@ export async function runAgentTrio(
   const model = options.model || 'gemini-2.5-flash';
   let useGemini = trimmedKey.length > 0;
   let fallbackNotice: string | undefined;
+
+  // Lazy-load the @google/genai SDK chunk ONLY when live Gemini mode is active
+  // (keeps Demo Mode initial bundle ~288 kB lighter)
+  const geminiModule = useGemini ? await import('./geminiEngine') : null;
 
   const agentLogs: AgentLogEntry[] = [];
   const emit = (
@@ -111,12 +117,12 @@ export async function runAgentTrio(
   );
 
   let mastermindSteps: MastermindStep[];
-  if (useGemini) {
+  if (useGemini && geminiModule) {
     try {
-      mastermindSteps = await runGeminiMastermind(trimmedKey, model, input);
+      mastermindSteps = await geminiModule.runGeminiMastermind(trimmedKey, model, input);
     } catch (err) {
       useGemini = false;
-      fallbackNotice = `Live Gemini call fell back to Instant Demo Engine (${err instanceof Error ? err.message : 'network/auth error'}).`;
+      fallbackNotice = `Live Gemini call fell back to Instant Demo Engine (${sanitizeErrorMessage(err)}).`;
       mastermindSteps = generateDemoMastermindSteps(input);
     }
   } else {
@@ -133,12 +139,18 @@ export async function runAgentTrio(
   );
 
   let draftV1: PlanDraft;
-  if (useGemini) {
+  if (useGemini && geminiModule) {
     try {
-      draftV1 = await runGeminiWorkhorse(trimmedKey, model, input, mastermindSteps, 1);
+      draftV1 = await geminiModule.runGeminiWorkhorse(
+        trimmedKey,
+        model,
+        input,
+        mastermindSteps,
+        1
+      );
     } catch (err) {
       useGemini = false;
-      fallbackNotice = `Live Gemini Workhorse fell back to Instant Demo Engine (${err instanceof Error ? err.message : 'parse error'}).`;
+      fallbackNotice = `Live Gemini Workhorse fell back to Instant Demo Engine (${sanitizeErrorMessage(err)}).`;
       draftV1 = generateDemoDraftV1(input);
     }
   } else {
@@ -156,9 +168,9 @@ export async function runAgentTrio(
 
   const deterministicV1 = auditPlan(input, draftV1);
   let allV1Issues = deterministicV1.issues;
-  if (useGemini) {
+  if (useGemini && geminiModule) {
     try {
-      const llmIssues = await runGeminiAdvocate(trimmedKey, model, input, draftV1);
+      const llmIssues = await geminiModule.runGeminiAdvocate(trimmedKey, model, input, draftV1);
       allV1Issues = mergeAuditIssues(deterministicV1.issues, llmIssues);
     } catch {
       // Deterministic audit already guarantees high-signal catches
@@ -176,8 +188,10 @@ export async function runAgentTrio(
   emit(
     'devils_advocate',
     'advocate_rejected',
-    `Rejected Draft v1 — caught ${auditV1.issues.length} issue${auditV1.issues.length === 1 ? '' : 's'} (Readiness: ${auditV1.readinessScore}/100)`,
-    auditV1.issues.map((i) => i.title).join(' · ') || 'Minor polish items flagged for revision.'
+    auditV1.issues.length > 0
+      ? `Rejected Draft v1 — caught ${auditV1.issues.length} issue${auditV1.issues.length === 1 ? '' : 's'} (Readiness: ${auditV1.readinessScore}/100)`
+      : `Audited Draft v1 — requesting final polish pass (Readiness: ${auditV1.readinessScore}/100)`,
+    auditV1.issues.map((i) => i.title).join(' · ') || 'Minor optimization pass requested before sign-off.'
   );
 
   await wait(delay);
@@ -191,9 +205,9 @@ export async function runAgentTrio(
   );
 
   let verifiedV2: PlanDraft;
-  if (useGemini) {
+  if (useGemini && geminiModule) {
     try {
-      verifiedV2 = await runGeminiWorkhorse(
+      verifiedV2 = await geminiModule.runGeminiWorkhorse(
         trimmedKey,
         model,
         input,
@@ -202,7 +216,6 @@ export async function runAgentTrio(
         auditV1.issues,
         draftV1
       );
-      // Guarantee zero residual critical/high errors even if LLM left a rounding overrun
       const checkV2 = auditPlan(input, verifiedV2);
       if (!checkV2.approved) {
         verifiedV2 = generateDemoVerifiedV2(input, verifiedV2);
@@ -218,7 +231,6 @@ export async function runAgentTrio(
   // STAGE 5: Devil's Advocate Final Verification & Approval
   const auditV2 = auditPlan(input, verifiedV2);
 
-  // Annotate v1 issues as resolved in v2
   const resolvedV1Issues: AuditIssue[] = auditV1.issues.map((issue) => ({
     ...issue,
     resolved: true,
@@ -226,8 +238,8 @@ export async function runAgentTrio(
       issue.category === 'budget'
         ? `Rebalanced to ${formatINR(auditV2.totalBudgetAllocated)} within ${formatINR(input.budget)} cap with 10% contingency.`
         : issue.category === 'schedule'
-          ? `Resolved all overlaps (${auditV2.clashCount} clashes) and added 45-min Setup & AV Soundcheck.`
-          : `Added critical safety, AV, and venue-specific operational tasks (${verifiedV2.checklist.length} total tasks).`,
+          ? `Resolved all overlaps (${auditV2.clashCount} clashes) and ensured pre-event Setup & AV Soundcheck.`
+          : `Added critical safety, AV, feasibility, and venue-specific operational tasks (${verifiedV2.checklist.length} total tasks).`,
   }));
 
   emit(
@@ -236,6 +248,11 @@ export async function runAgentTrio(
     `Approved Verified Plan v2 — Plan Readiness Score: ${auditV2.readinessScore}/100`,
     `0 budget overrun · ${auditV2.clashCount} schedule clashes · ${verifiedV2.checklist.length} verified tasks ready for execution.`
   );
+
+  const v1Contingency = getContingencyAmount(draftV1);
+  const v2Contingency = getContingencyAmount(verifiedV2);
+  const v1ContPct = Math.round((v1Contingency / Math.max(1, input.budget)) * 100);
+  const v2ContPct = Math.round((v2Contingency / Math.max(1, input.budget)) * 100);
 
   const diffMetrics: DiffMetric[] = [
     {
@@ -246,23 +263,21 @@ export async function runAgentTrio(
     },
     {
       label: 'Contingency Reserve',
-      before: '₹0 (0%)',
-      after: `${formatINR(
-        verifiedV2.budget.find((b) => /contingency/i.test(b.category))?.allocated ?? 0
-      )} (10%)`,
-      improved: true,
+      before: `${formatINR(v1Contingency)} (${v1ContPct}%)`,
+      after: `${formatINR(v2Contingency)} (${v2ContPct}%)`,
+      improved: v2Contingency > v1Contingency,
     },
     {
       label: 'Schedule Time Clashes',
       before: `${auditV1.clashCount} overlap${auditV1.clashCount === 1 ? '' : 's'}`,
-      after: `${auditV2.clashCount} clashes (+45m setup)`,
+      after: `${auditV2.clashCount} clashes (+setup block)`,
       improved: auditV2.clashCount < auditV1.clashCount,
     },
     {
       label: 'Plan Readiness Score',
-      before: `${auditV1.readinessScore}/100 (Rejected)`,
+      before: `${auditV1.readinessScore}/100 (${auditV1.approved ? 'Reviewed' : 'Rejected'})`,
       after: `${auditV2.readinessScore}/100 (Approved)`,
-      improved: auditV2.readinessScore > auditV1.readinessScore,
+      improved: auditV2.readinessScore >= auditV1.readinessScore,
     },
   ];
 

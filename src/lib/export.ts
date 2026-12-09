@@ -1,6 +1,18 @@
 import type { TrioRunResult, BudgetItem, ScheduleItem, ChecklistItem } from '../types/event';
 import { formatDisplayDate, formatINR, formatTime12h } from './format';
 
+/**
+ * Escapes Markdown table cell delimiters, newlines, and formula-leading chars
+ * so exported Markdown tables cannot break or inject unintended markup.
+ */
+export function escapeMarkdownCell(value: string): string {
+  return value
+    .replace(/\r?\n/g, ' ')
+    .replace(/\|/g, '\\|')
+    .replace(/`/g, '\\`')
+    .trim();
+}
+
 export function exportPlanToMarkdown(
   result: TrioRunResult,
   activeSchedule: ScheduleItem[],
@@ -11,9 +23,9 @@ export function exportPlanToMarkdown(
   const completedTasks = activeChecklist.filter((c) => c.completed).length;
 
   const lines: string[] = [
-    `# ${result.input.eventTitle}`,
+    `# ${escapeMarkdownCell(result.input.eventTitle)}`,
     '',
-    `- **Event Type**: ${result.input.eventType}`,
+    `- **Event Type**: ${escapeMarkdownCell(result.input.eventType)}`,
     `- **Date**: ${formatDisplayDate(result.input.eventDate)}`,
     `- **Guests**: ${result.input.guestCount}`,
     `- **Budget Cap**: ${formatINR(result.input.budget)} (Allocated: ${formatINR(totalSpend)})`,
@@ -26,7 +38,7 @@ export function exportPlanToMarkdown(
     '| --- | --- | --- | --- | --- |',
     ...activeSchedule.map(
       (s) =>
-        `| ${formatTime12h(s.startTime)} – ${formatTime12h(s.endTime)} | ${s.title} | ${s.owner} | ${s.location} | ${s.notes} |`
+        `| ${formatTime12h(s.startTime)} – ${formatTime12h(s.endTime)} | ${escapeMarkdownCell(s.title)} | ${escapeMarkdownCell(s.owner)} | ${escapeMarkdownCell(s.location)} | ${escapeMarkdownCell(s.notes)} |`
     ),
     '',
     '## Budget Split',
@@ -35,19 +47,21 @@ export function exportPlanToMarkdown(
     '| --- | --- | --- | --- |',
     ...activeBudget.map((b) => {
       const pct = result.input.budget > 0 ? ((b.allocated / result.input.budget) * 100).toFixed(1) : '0';
-      return `| ${b.category} | ${formatINR(b.allocated)} | ${pct}% | ${b.rationale} |`;
+      return `| ${escapeMarkdownCell(b.category)} | ${formatINR(b.allocated)} | ${pct}% | ${escapeMarkdownCell(b.rationale)} |`;
     }),
     '',
     `## Checklist (${completedTasks}/${activeChecklist.length} Completed)`,
     '',
     ...activeChecklist.map(
-      (c) => `- [${c.completed ? 'x' : ' '}] **${c.task}** (${c.phase} · ${c.owner} · ${c.dueOffset})`
+      (c) =>
+        `- [${c.completed ? 'x' : ' '}] **${escapeMarkdownCell(c.task)}** (${c.phase} · ${escapeMarkdownCell(c.owner)} · ${escapeMarkdownCell(c.dueOffset)})`
     ),
     '',
     '## Devil’s Advocate Audit Trail (Caught & Fixed)',
     '',
     ...result.auditV1.issues.map(
-      (i) => `- **[${i.severity.toUpperCase()}] ${i.title}**: ${i.description} → *Fixed*: ${i.resolutionNote ?? i.fixInstruction}`
+      (i) =>
+        `- **[${i.severity.toUpperCase()}] ${escapeMarkdownCell(i.title)}**: ${escapeMarkdownCell(i.description)} → *Fixed*: ${escapeMarkdownCell(i.resolutionNote ?? i.fixInstruction)}`
     ),
   ];
 

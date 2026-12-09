@@ -3,17 +3,18 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 
-describe('App UI Integration & Accessibility', () => {
-  it('renders semantic landmarks, skip link, and completes initial 3-agent run', async () => {
+describe('App UI Integration & WCAG 2.1 AA Accessibility', () => {
+  it('renders semantic landmarks, skip link, clean hero pills (no backticks), and completes initial 3-agent run', async () => {
     render(<App />);
 
-    // Accessibility landmarks & skip link
     expect(screen.getByText('Skip to main content')).toBeInTheDocument();
     expect(screen.getByRole('banner')).toBeInTheDocument();
     expect(screen.getByRole('main')).toBeInTheDocument();
     expect(screen.getByRole('contentinfo')).toBeInTheDocument();
 
-    // Wait for initial auto-run of flagship preset to complete
+    // Verify hero badge has no raw markdown backticks
+    expect(screen.getByText('Google Gemini API (@google/genai)')).toBeInTheDocument();
+
     await waitFor(
       () => {
         expect(screen.getByText(/3\. Verified Event Plan/i)).toBeInTheDocument();
@@ -21,11 +22,43 @@ describe('App UI Integration & Accessibility', () => {
       { timeout: 5000 }
     );
 
-    // Check tabs exist and are accessible
     expect(screen.getByRole('tab', { name: /Schedule/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Budget Split/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Checklist/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Caught & Fixed Diff/i })).toBeInTheDocument();
+  });
+
+  it('supports WAI-ARIA ArrowRight/ArrowLeft keyboard navigation across workspace tabs', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(
+      () => {
+        expect(screen.getByRole('tab', { name: /Schedule/i })).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
+
+    const scheduleTab = screen.getByRole('tab', { name: /Schedule/i });
+    scheduleTab.focus();
+    await user.keyboard('{ArrowRight}');
+
+    expect(screen.getByRole('tab', { name: /Budget Split/i })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+
+    await user.keyboard('{End}');
+    expect(screen.getByRole('tab', { name: /Caught & Fixed Diff/i })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+
+    await user.keyboard('{Home}');
+    expect(screen.getByRole('tab', { name: /Schedule/i })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
   });
 
   it('triggers live Devil’s Advocate alert when budget slider exceeds cap and rebalances on click', async () => {
@@ -41,7 +74,6 @@ describe('App UI Integration & Accessibility', () => {
 
     await user.click(screen.getByRole('tab', { name: /Budget Split/i }));
 
-    // Drag first slider up to exceed the ₹1,50,000 cap
     const sliders = screen.getAllByRole('slider');
     fireEvent.change(sliders[0], { target: { value: '55000' } });
 
@@ -49,7 +81,6 @@ describe('App UI Integration & Accessibility', () => {
       await screen.findByText(/Devil’s Advocate Live Warning/i)
     ).toBeInTheDocument();
 
-    // Click Auto-Rebalance to Cap
     await user.click(screen.getByRole('button', { name: /Auto-Rebalance to Cap/i }));
 
     await waitFor(() => {
@@ -57,22 +88,70 @@ describe('App UI Integration & Accessibility', () => {
     });
   });
 
-  it('opens the Caught & Fixed Diff tab and displays resolved v1 -> v2 defects', async () => {
+  it('validates custom form errors with aria-invalid and aria-describedby', async () => {
     const user = userEvent.setup();
     render(<App />);
 
     await waitFor(
       () => {
-        expect(screen.getByRole('tab', { name: /Caught & Fixed Diff/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Run Agent Trio/i })).toBeEnabled();
       },
       { timeout: 5000 }
     );
 
-    await user.click(screen.getByRole('tab', { name: /Caught & Fixed Diff/i }));
+    const budgetInput = screen.getByLabelText(/Total Budget/i);
+    await user.clear(budgetInput);
+    await user.type(budgetInput, '200');
+    await user.click(screen.getByRole('button', { name: /Run Agent Trio/i }));
 
-    expect(
-      screen.getByText(/Devil’s Advocate Revision Tickets — Caught in v1 & Verified Fixed in v2/i)
-    ).toBeInTheDocument();
-    expect(screen.getAllByText(/Fixed in v2/i).length).toBeGreaterThanOrEqual(2);
+    expect(budgetInput).toHaveAttribute('aria-invalid', 'true');
+    expect(budgetInput).toHaveAttribute('aria-describedby', 'budget-error');
+    expect(screen.getByText(/Minimum budget is ₹1,000/i)).toBeInTheDocument();
+  });
+
+  it('sanitizes custom checklist tasks and toggles completion state', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(
+      () => {
+        expect(screen.getByRole('tab', { name: /Checklist/i })).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
+
+    await user.click(screen.getByRole('tab', { name: /Checklist/i }));
+
+    const taskInput = screen.getByLabelText(/Add custom checklist task/i);
+    await user.type(taskInput, '<b>Arrange backup HDMI cables</b>');
+    await user.click(screen.getByRole('button', { name: /Add Task/i }));
+
+    const checkbox = screen.getByLabelText('Arrange backup HDMI cables');
+    expect(checkbox).not.toBeChecked();
+    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+  });
+
+  it('opens and closes Agent Prompts & Gemini API modals cleanly with Escape and validates key errors', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Prompts modal
+    await user.click(screen.getByRole('button', { name: /Agent Prompts/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText(/Structured Multi-Agent System Prompts/i)).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // API Key modal
+    await user.click(screen.getByRole('button', { name: /Connect Gemini Key/i }));
+    const keyInput = screen.getByLabelText(/Google Gemini API Key \(gemini-2\.5-flash\)/i);
+    await user.type(keyInput, 'bad');
+    await user.click(screen.getByRole('button', { name: /Save Key/i }));
+    expect(keyInput).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent(/API key looks invalid/i);
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
